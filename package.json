@@ -1,0 +1,92 @@
+{
+  "name": "shalomcast",
+  "version": "1.0.0",
+  "description": "Offline church announcement teleprompter and AI voice reader powered by bundled Supertonic 3 ONNX.",
+  "license": "MIT",
+  "author": "Jimmy Park",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/eisenjimmy/ShalomCast.git"
+  },
+  "homepage": "https://github.com/eisenjimmy/ShalomCast#readme",
+  "bugs": {
+    "url": "https://github.com/eisenjimmy/ShalomCast/issues"
+  },
+  "keywords": [
+    "church",
+    "announcer",
+    "teleprompter",
+    "tts",
+    "onnx",
+    "supertonic",
+    "electron",
+    "korean",
+    "english"
+  ],
+  "type": "module",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "download-model": "node scripts/download-model.mjs",
+    "generate-icons": "node scripts/build-icons.mjs",
+    "test:tts": "node scripts/test-tts.mjs",
+    "check": "node --check src/main.js && node --check src/service.js && node --check src/supertonic.js && node --check src/tts-worker.js && node --check src/preload.cjs && node --check src/renderer/i18n.js && node --check src/renderer/app.js && node --check src/renderer/chime.js && node --check src/renderer/segments.js && node --check scripts/download-model.mjs && node --check scripts/test-tts.mjs",
+    "build:dir": "electron-builder --dir",
+    "build:mac": "electron-builder --mac dmg zip",
+    "build:win": "electron-builder --win nsis zip --x64",
+    "build:win:arm64": "electron-builder --win nsis zip --arm64"
+  },
+  "dependencies": {
+    "onnxruntime-node": "^1.21.0"
+  },
+  "devDependencies": {
+    "electron": "^33.4.11",
+    "electron-builder": "^24.13.3"
+  },
+  "build": {
+    "appId": "com.jimmypark.shalomcast",
+    "productName": "ShalomCast",
+    "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
+    "asar": false,
+    "files": [
+      "src/**/*",
+      "build/icon.*",
+      "!build/icon-source.png",
+      "package.json",
+      "!**/._*",
+      "!**/.DS_Store"
+    ],
+    "extraResources": [
+      {
+        "from": "models/supertonic-3",
+        "to": "models/supertonic-3",
+        "filter": [
+          "**/*",
+          "!**/._*",
+          "!**/.DS_Store",
+          "!**/*.tmp"
+        ]
+      }
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "mac": {
+      "category": "public.app-category.utilities",
+      "icon": "build/icon.icns",
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "target": [
+        "dmg",
+        "zip"
+      ]
+    },
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        "nsis",
+        "zip"
+      ]
+    }
+  }
+}

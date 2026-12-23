@@ -1,0 +1,137 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="520" viewBox="0 0 1280 520" role="img" aria-labelledby="title desc">
+  <title id="title">ShalomCast — offline church announcement teleprompter and AI voice reader</title>
+  <desc id="desc">Dark studio Electron desktop app with split script editor, real-time word-highlighting teleprompter, sanctuary chimes, and bundled Supertonic 3 ONNX voice engine.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#06080d"/>
+      <stop offset="0.55" stop-color="#0f141a"/>
+      <stop offset="1" stop-color="#071b16"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#3ecf8e"/>
+      <stop offset="1" stop-color="#7dd3fc"/>
+    </linearGradient>
+    <linearGradient id="emeraldGlow" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#3ecf8e" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#7dd3fc" stop-opacity="0.06"/>
+    </linearGradient>
+    <filter id="card" x="-8%" y="-12%" width="116%" height="132%">
+      <feDropShadow dx="0" dy="22" stdDeviation="24" flood-color="#000" flood-opacity="0.48"/>
+    </filter>
+  </defs>
+
+  <rect width="1280" height="520" fill="url(#bg)"/>
+  <path d="M0 402 C180 356 310 442 480 392 S780 318 960 364 S1140 430 1280 374 L1280 520 L0 520 Z" fill="#0d2420" opacity="0.72"/>
+  <g opacity="0.45" stroke="#22303e">
+    <path d="M90 66 H1190"/>
+    <path d="M90 452 H1190"/>
+    <path d="M136 36 V484"/>
+    <path d="M1144 36 V484"/>
+  </g>
+
+  <!-- Main Window Mockup -->
+  <g filter="url(#card)">
+    <rect x="136" y="66" width="1008" height="352" rx="14" fill="#0c1015" stroke="#263240" stroke-width="2"/>
+    <!-- Titlebar -->
+    <rect x="136" y="66" width="1008" height="44" rx="14" fill="#0a0d12"/>
+    <rect x="136" y="96" width="1008" height="14" fill="#0a0d12"/>
+    <path d="M136 110 H1144" stroke="#222d3a" stroke-width="1.5"/>
+    <circle cx="164" cy="88" r="5.5" fill="#3ecf8e"/>
+    <text x="180" y="93" fill="#eef2f7" font-family="SFMono-Regular, ui-monospace, Menlo, Consolas, monospace" font-size="14" font-weight="700">shalomcast</text>
+    <rect x="314" y="76" width="212" height="24" rx="12" fill="#0f231c" stroke="#2e7d5d"/>
+    <text x="328" y="92" fill="#8df0c4" font-family="SFMono-Regular, ui-monospace, Menlo, Consolas, monospace" font-size="11">Supertonic 3 · Ready (Offline)</text>
+    <text x="1010" y="92" fill="#7f8896" font-family="SFMono-Regular, ui-monospace, Menlo, Consolas, monospace" font-size="12">scripts</text>
+    <text x="1074" y="92" fill="#7f8896" font-family="SFMono-Regular, ui-monospace, Menlo, Consolas, monospace" font-size="12">pin</text>
+    <text x="1114" y="92" fill="#7f8896" font-family="SFMono-Regular, ui-monospace, Menlo, Consolas, monospace" font-size="13">×</text>
+
+    <!-- Transport bar -->
+    <rect x="137" y="111" width="1006" height="50" fill="#12161d"/>
+    <path d="M136 161 H1144" stroke="#222d3a" stroke-width="1.5"/>
+    <rect x="158" y="122" width="84" height="28" rx="6" fill="url(#accent)"/>
+    <text x="177" y="140" fill="#052317" font-family="SFMono-Regular, ui-monospace, Menlo, Consolas, monospace" font-size="12.5" font-weight="800">⏸ Pause</text>
+    <rect x="250" y="122" width="90" height="28" rx="6" fill="#090c10" stroke="#2d3a49"/>
+    <text x="262" y="140" fill="#cfd6e0" font-family="SFMono-Regular, ui-monospace, Menlo, Consolas, monospace" font-size="11">From Cursor</text>
+    <rect x="348" y="122" width="52" height="28" rx="6" fill="#090c10" stroke="#2d3a49"/>
+    <text x="360" y="140" fill="#cfd6e0" font-family="SFMono-Regular, ui-monospace, Menlo, Consolas, monospace" font-size="11">Stop</text>
+
+    <rect x="424" y="122" width="150" height="28" rx="6" fill="#090c10" stroke="#24303d"/>
+    <text x="436" y="140" fill="#e5eaf0" font-family="SFMono-Regular, ui-monospace, Menlo, Consolas, monospace" font-size="11">F1 · Warm Female</text>
+    <rect x="584" y="122" width="96" height="28" rx="6" fill="#090c10" stroke="#24303d"/>
+    <text x="596" y="140" fill="#e5eaf0" font-family="SFMono-Regular, ui-monospace, Menlo, Consolas, monospace" font-size="11">Auto 한/영</text>
+    <rect x="690" y="122" width="128" height="28" rx="6" fill="#090c10" stroke="#24303d"/>
+    <text x="702" y="140" fill="#3ecf8e" font-family="SFMono-Regular, ui-monospace, Menlo, Consolas, monospace" font-size="11" font-weight="700">1.00x</text>
+    <rect x="748" y="134" width="56" height="4" rx="2" fill="#263342"/>
+    <rect x="748" y="134" width="28" height="4" rx="2" fill="#3ecf8e"/>
+    <circle cx="776" cy="136" r="5.5" fill="#3ecf8e"/>
+    <rect x="828" y="122" width="144" height="28" rx="6" fill="#090c10" stroke="#24303d"/>
+    <text x="840" y="140" fill="#cfd6e0" font-family="SFMono-Regular, ui-monospace, Menlo, Consolas, monospace" font-size="11">Sanctuary PA Out</text>
+    <rect x="982" y="122" width="138" height="28" rx="6" fill="#0f231c" stroke="#2e7d5d"/>
+    <text x="1002" y="140" fill="#8df0c4" font-family="SFMono-Regular, ui-monospace, Menlo, Consolas, monospace" font-size="11">🔔 Chime ON</text>
+
+    <!-- Left Sidebar -->
+    <rect x="137" y="162" width="174" height="224" fill="#0f1318"/>
+    <path d="M311 161 V387" stroke="#222d3a" stroke-width="1.5"/>
+    <text x="154" y="186" fill="#e8ecf1" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="12" font-weight="700">주간 스크립트</text>
+    <rect x="260" y="172" width="38" height="19" rx="4" fill="#0f231c" stroke="#2e7d5d"/>
+    <text x="267" y="185" fill="#3ecf8e" font-family="SFMono-Regular, ui-monospace, monospace" font-size="10">+ New</text>
+    <rect x="148" y="202" width="152" height="46" rx="6" fill="#10251e" stroke="#2e7d5d"/>
+    <text x="158" y="222" fill="#f0f6fc" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="11.5" font-weight="600">주일 예배 광고</text>
+    <text x="158" y="238" fill="#8593a3" font-family="SFMono-Regular, ui-monospace, monospace" font-size="9.5">2026-12-27 · ~1:12</text>
+    <rect x="148" y="256" width="152" height="44" rx="6" fill="transparent" stroke="#1e2732"/>
+    <text x="158" y="275" fill="#b8c0cb" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="11.5">Sunday Bilingual</text>
+    <text x="158" y="291" fill="#6f7c8c" font-family="SFMono-Regular, ui-monospace, monospace" font-size="9.5">2026-12-27 · ~0:45</text>
+
+    <!-- Center Editor Pane -->
+    <rect x="312" y="162" width="302" height="224" fill="#090c10"/>
+    <path d="M614 161 V387" stroke="#222d3a" stroke-width="1.5"/>
+    <text x="328" y="184" fill="#738091" font-family="SFMono-Regular, ui-monospace, monospace" font-size="9.5">SCRIPT EDITOR · COPY / PASTE / EDIT</text>
+    <path d="M312 194 H614" stroke="#1a232e" stroke-width="1"/>
+    <text x="328" y="224" fill="#adb8c7" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="13.5">할렐루야! 오늘 예배에 나오신</text>
+    <text x="328" y="248" fill="#adb8c7" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="13.5">모든 성도님들을 환영합니다.</text>
+    <text x="328" y="286" fill="#8b96a5" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="13.5">이번 주 금요일 Youth Group 모임은</text>
+    <text x="328" y="310" fill="#8b96a5" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="13.5">교육관 2층과 Zoom으로 진행됩니다.</text>
+    <rect x="572" y="295" width="2" height="19" fill="#3ecf8e"/>
+    <text x="328" y="348" fill="#687382" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="13.5">2027년 상반기 QT 묵상집 신청...</text>
+
+    <!-- Right Live Prompter Pane -->
+    <rect x="615" y="162" width="528" height="224" fill="#0d1116"/>
+    <text x="634" y="184" fill="#738091" font-family="SFMono-Regular, ui-monospace, monospace" font-size="9.5">LIVE PROMPTER · CLICK ANY WORD TO START</text>
+    <path d="M615 194 H1143" stroke="#1a232e" stroke-width="1"/>
+
+    <text x="636" y="228" fill="#5e6978" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="16">할렐루야! 오늘 예배에 나오신 성도님들을 환영합니다.</text>
+
+    <!-- Active Highlighted Sentence -->
+    <rect x="630" y="250" width="490" height="72" rx="8" fill="url(#emeraldGlow)"/>
+    <rect x="630" y="250" width="4" height="72" rx="2" fill="#3ecf8e"/>
+    <text x="646" y="280" fill="#8591a0" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="18.5">다음 주일 오후 2시,</text>
+    <rect x="822" y="259" width="76" height="30" rx="6" fill="#3ecf8e"/>
+    <text x="860" y="280" text-anchor="middle" fill="#052317" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="18.5" font-weight="800">본당에서</text>
+    <text x="908" y="280" fill="#eef2f7" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="18.5">감사 예배가 있습니다.</text>
+    <text x="646" y="309" fill="#c7d0dc" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="16.5">Join us for coffee &amp; fellowship after worship.</text>
+
+    <!-- Mini live audio waveform -->
+    <g transform="translate(646 344)" stroke-linecap="round">
+      <path d="M0 14 C16 14 16 2 32 2 S48 26 64 26 S80 6 96 6 S112 22 128 22 S144 0 160 0 S176 28 192 28 S208 8 224 8 S240 20 256 20 S272 4 288 4 S304 24 320 24 S336 10 352 10 S368 18 384 18 S400 14 430 14" fill="none" stroke="#3ecf8e" stroke-width="3.5" opacity="0.88"/>
+      <path d="M0 14 C16 14 16 2 32 2 S48 26 64 26 S80 6 96 6 S112 22 128 22 S144 0 160 0 S176 28 192 28 S208 8 224 8 S240 20 256 20 S272 4 288 4 S304 24 320 24 S336 10 352 10 S368 18 384 18 S400 14 430 14" fill="none" stroke="#7dd3fc" stroke-width="1" opacity="0.9"/>
+    </g>
+
+    <!-- Footer statusbar -->
+    <path d="M136 387 H1144" stroke="#222d3a" stroke-width="1.5"/>
+    <rect x="156" y="400" width="132" height="5" rx="2.5" fill="#1e2733"/>
+    <rect x="156" y="400" width="72" height="5" rx="2.5" fill="#3ecf8e"/>
+    <text x="302" y="406" fill="#7f8896" font-family="SFMono-Regular, ui-monospace, monospace" font-size="10.5">seg 2 / 7   ~1:12   buf 3</text>
+    <text x="1032" y="406" fill="#7f8896" font-family="SFMono-Regular, ui-monospace, monospace" font-size="10.5">Settings   About</text>
+  </g>
+
+  <!-- Bottom feature pills -->
+  <g transform="translate(136 446)" font-family="SFMono-Regular, ui-monospace, Menlo, Consolas, monospace" font-size="14">
+    <rect width="196" height="36" rx="18" fill="#10241f" stroke="#338464"/>
+    <text x="22" y="23" fill="#9df4d2">100% offline · 0 Python</text>
+    <rect x="212" width="192" height="36" rx="18" fill="#101923" stroke="#33475a"/>
+    <text x="234" y="23" fill="#bccadc">macOS + Windows</text>
+    <rect x="420" width="218" height="36" rx="18" fill="#101923" stroke="#33475a"/>
+    <text x="442" y="23" fill="#bccadc">Korean + English AI</text>
+    <rect x="654" width="232" height="36" rx="18" fill="#101923" stroke="#33475a"/>
+    <text x="676" y="23" fill="#bccadc">Supertonic 3 ONNX 44k</text>
+  </g>
+</svg>

@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>ShalomCast</title>
+    <link rel="stylesheet" href="./styles.css">
+  </head>
+  <body>
+    <main class="shell">
+      <header class="titlebar drag-region">
+        <div class="title-group">
+          <img class="titlebar-icon" src="/icon.png" alt="ShalomCast">
+          <span id="statusDot" class="status-dot" data-state="idle" aria-hidden="true"></span>
+          <strong>ShalomCast</strong>
+          <span id="engineBadge" class="engine-badge" data-i18n="badgeStarting">시작 중…</span>
+        </div>
+        <nav class="window-actions no-drag">
+          <button id="uiLangButton" class="chrome-button bordered lang-toggle" type="button" data-i18n-title="langToggleTitle" title="영어 메뉴로 전환 (Switch to English)">한 / EN</button>
+          <button id="minimizeButton" class="chrome-button" type="button" data-i18n-title="minimizeTitle" title="최소화">&minus;</button>
+          <button id="maximizeButton" class="chrome-button" type="button" data-i18n-title="maximizeTitle" title="최대화">&#9633;</button>
+          <button id="closeButton" class="chrome-button close-btn" type="button" data-i18n-title="closeTitle" title="닫기">&times;</button>
+        </nav>
+      </header>
+
+      <section class="transport-bar no-drag">
+        <div class="transport-buttons">
+          <button id="prevButton" class="icon-button" type="button" data-i18n-title="prevTitle" title="이전 문장">&#9198;</button>
+          <button id="playPauseButton" class="primary-button" type="button" data-i18n-title="playPauseTitle" title="재생 / 일시정지 (Cmd/Ctrl+Enter)">
+            <span id="playPauseIcon">&#9654;</span>
+            <span id="playPauseLabel">재생</span>
+          </button>
+          <button id="stopButton" class="secondary-button" type="button" data-i18n="stop" data-i18n-title="stopTitle" title="정지 (Esc)" disabled>정지</button>
+          <button id="nextButton" class="icon-button" type="button" data-i18n-title="nextTitle" title="다음 문장">&#9197;</button>
+        </div>
+
+        <div class="transport-divider"></div>
+
+        <div class="scroll-rail transport-rail" data-scroll-rail>
+          <button class="rail-arrow rail-prev" type="button" data-i18n-title="scrollLeftTitle" title="왼쪽으로 스크롤" aria-label="Scroll left" hidden><span aria-hidden="true"><svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 2.5L4 6l3.5 3.5"/></svg></span></button>
+          <div class="voice-controls rail-track" data-rail-track>
+          <label class="field">
+            <span data-i18n="voice">목소리</span>
+            <div class="inline-row">
+              <select id="voiceSelect"></select>
+              <button id="previewVoiceButton" class="chrome-button bordered" type="button" data-i18n="preview" data-i18n-title="previewTitle" title="선택한 목소리 미리듣기">미리듣기</button>
+            </div>
+          </label>
+
+          <label class="field">
+            <span data-i18n="readLang">읽기 언어</span>
+            <select id="languageSelect">
+              <option value="auto" data-i18n="langAuto">자동 (한/영)</option>
+              <option value="ko" data-i18n="langKo">한국어</option>
+              <option value="en" data-i18n="langEn">영어</option>
+            </select>
+          </label>
+
+          <label id="speedField" class="field speed-field">
+            <span class="field-label-row"><span data-i18n="speed">속도</span> <strong id="speedValue" class="tabular">1.00x</strong><span id="speedLockBadge" class="lock-indicator" hidden>🔒</span></span>
+            <div class="speed-control">
+              <button id="speedDownButton" class="mini-step" type="button" data-i18n-title="speedDownTitle" title="느리게 (-0.05x)">&minus;</button>
+              <input id="speedSlider" type="range" min="0.65" max="1.45" step="0.05" value="1.00">
+              <button id="speedUpButton" class="mini-step" type="button" data-i18n-title="speedUpTitle" title="빠르게 (+0.05x)">+</button>
+            </div>
+          </label>
+
+          <label id="pauseField" class="field pause-field">
+            <span class="field-label-row"><span data-i18n="pauseGap">문단 쉼</span><span id="pauseLockBadge" class="lock-indicator" hidden>🔒</span></span>
+            <select id="pauseGapSelect">
+              <option value="300">0.3s</option>
+              <option value="500" selected>0.5s</option>
+              <option value="800">0.8s</option>
+              <option value="1200">1.2s</option>
+              <option value="1800">1.8s</option>
+            </select>
+          </label>
+
+          <label class="field output-field">
+            <span data-i18n="speaker">스피커</span>
+            <div class="inline-row">
+              <select id="outputDeviceSelect"></select>
+              <button id="refreshDevicesButton" class="chrome-button bordered" type="button" data-i18n-title="refreshDevicesTitle" title="출력 장치 새로고침">&#8635;</button>
+            </div>
+          </label>
+
+          <label class="chime-pill" data-i18n-title="chimeToggleTitle" title="시작/종료 차임벨 사용">
+            <input id="chimeToggle" type="checkbox" checked>
+            <span class="switch" aria-hidden="true"></span>
+            <span data-i18n="chime">차임벨</span>
+          </label>
+
+          <button id="voiceControlsToggle" class="chrome-button bordered tone-toggle" type="button" aria-expanded="false">
+            <span data-i18n="toneFxBtn">고급 톤</span>
+            <span id="toneActiveDot" class="active-dot" hidden></span>
+          </button>
+          </div>
+          <button class="rail-arrow rail-next" type="button" data-i18n-title="scrollRightTitle" title="오른쪽으로 스크롤" aria-label="Scroll right" hidden><span aria-hidden="true"><svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg></span></button>
+        </div>
+      </section>
+
+      <section id="voiceControlsDrawer" class="voice-drawer no-drag" hidden>
+        <div class="scroll-rail drawer-rail" data-scroll-rail>
+          <button class="rail-arrow rail-prev" type="button" data-i18n-title="scrollLeftTitle" title="왼쪽으로 스크롤" aria-label="Scroll left" hidden><span aria-hidden="true"><svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 2.5L4 6l3.5 3.5"/></svg></span></button>
+          <div class="drawer-row rail-track" data-rail-track>
+          <div class="drawer-group">
+            <span class="drawer-label" data-i18n="tonePreset">음색 프리셋</span>
+            <div class="segmented" role="tablist" aria-label="Tone preset">
+              <button data-tone="flat" class="active" type="button" data-i18n="toneFlat">기본</button>
+              <button data-tone="warm" type="button" data-i18n="toneWarm">따뜻한 아나운서</button>
+              <button data-tone="crisp" type="button" data-i18n="toneCrisp">또렷한 방송</button>
+              <button data-tone="soft" type="button" data-i18n="toneSoft">부드러운 예배당</button>
+            </div>
+          </div>
+
+          <label class="chime-pill" data-i18n-title="broadcastLevelerTitle" title="예배당 PA 출력 시 작은 소리와 큰 소리의 차이를 부드럽게 맞춰줍니다.">
+            <input id="compressorToggle" type="checkbox">
+            <span class="switch" aria-hidden="true"></span>
+            <span data-i18n="broadcastLeveler">음량 일정 유지</span>
+          </label>
+
+          <label id="sentenceGapField" class="drawer-inline-field">
+            <span class="field-label-row"><span data-i18n="sentenceGap">문장 쉼</span><span id="sentenceGapLockBadge" class="lock-indicator" hidden>🔒</span></span>
+            <select id="sentenceGapSelect">
+              <option value="0">0.0s</option>
+              <option value="100">0.1s</option>
+              <option value="180" selected>0.18s</option>
+              <option value="300">0.3s</option>
+              <option value="500">0.5s</option>
+            </select>
+          </label>
+
+          <label id="drawerQualityField" class="drawer-inline-field">
+            <span data-i18n="qualityShort">품질</span>
+            <select id="drawerTotalStep">
+              <option value="5" data-i18n="qualityFast">5단계 · 빠름</option>
+              <option value="8" selected data-i18n="qualityBalanced">8단계 · 균형 (권장)</option>
+              <option value="12" data-i18n="qualityStudio">12단계 · 고품질</option>
+            </select>
+          </label>
+
+          <div class="drawer-spacer"></div>
+          <button id="resetToneButton" class="chrome-button bordered" type="button" data-i18n="resetTone">초기화</button>
+          </div>
+          <button class="rail-arrow rail-next" type="button" data-i18n-title="scrollRightTitle" title="오른쪽으로 스크롤" aria-label="Scroll right" hidden><span aria-hidden="true"><svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg></span></button>
+        </div>
+
+        <div class="drawer-slider-grid">
+          <label class="drawer-slider">
+            <span><span data-i18n="eqBass">저음 (따뜻함)</span> <strong id="eqBassValue" class="tabular">0.0 dB</strong></span>
+            <input id="eqBassSlider" type="range" min="-6" max="6" step="0.5" value="0">
+          </label>
+          <label class="drawer-slider">
+            <span><span data-i18n="eqMid">중음 (선명도)</span> <strong id="eqMidValue" class="tabular">0.0 dB</strong></span>
+            <input id="eqMidSlider" type="range" min="-6" max="6" step="0.5" value="0">
+          </label>
+          <label class="drawer-slider">
+            <span><span data-i18n="eqTreble">고음 (밝기)</span> <strong id="eqTrebleValue" class="tabular">0.0 dB</strong></span>
+            <input id="eqTrebleSlider" type="range" min="-6" max="6" step="0.5" value="0">
+          </label>
+          <label class="drawer-slider">
+            <span><span data-i18n="voiceVolume">목소리 음량</span> <strong id="voiceGainValue" class="tabular">100%</strong></span>
+            <input id="voiceGainSlider" type="range" min="50" max="150" step="5" value="100">
+          </label>
+        </div>
+      </section>
+
+      <section class="workspace no-drag">
+        <aside id="scriptsSidebar" class="sidebar">
+          <div class="sidebar-header">
+            <strong data-i18n="weeklyScripts">주간 스크립트</strong>
+            <div class="sidebar-header-actions">
+              <button id="newScriptButton" class="chrome-button bordered accent-outline" type="button" data-i18n="newScript">+ 새 원고</button>
+              <button id="importScriptButton" class="chrome-button bordered" type="button" data-i18n="importScript">불러오기</button>
+            </div>
+          </div>
+          <div class="sidebar-search-wrap">
+            <input id="scriptSearchInput" type="search" data-i18n-placeholder="searchPlaceholder" placeholder="스크립트 검색…">
+          </div>
+          <div id="scriptsList" class="scripts-list"></div>
+        </aside>
+
+        <section class="stage">
+          <div class="stage-toolbar scroll-rail stage-rail" data-scroll-rail>
+            <button class="rail-arrow rail-prev" type="button" data-i18n-title="scrollLeftTitle" title="왼쪽으로 스크롤" aria-label="Scroll left" hidden><span aria-hidden="true"><svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7.5 2.5L4 6l3.5 3.5"/></svg></span></button>
+            <div class="stage-toolbar-track rail-track" data-rail-track>
+              <div class="script-meta">
+                <input id="scriptTitleInput" class="title-input" type="text" data-i18n-placeholder="scriptTitlePlaceholder" placeholder="주일 예배 광고 제목">
+                <input id="scriptDateInput" class="date-input tabular" type="date">
+                <span id="saveStateLabel" class="save-state">저장됨</span>
+              </div>
+
+              <div class="stage-tools">
+                <div id="rangeChip" class="range-chip" hidden>
+                  <span id="rangeChipText"></span>
+                  <button id="clearRangeButton" type="button" data-i18n-title="clearRangeTitle" title="시작/종료 구간 해제">&times;</button>
+                </div>
+                <div class="segmented" role="tablist" aria-label="View mode">
+                  <button data-view="split" class="active" type="button" data-i18n="viewSplit">나란히</button>
+                  <button data-view="edit" type="button" data-i18n="viewEdit">편집</button>
+                  <button data-view="prompter" type="button" data-i18n="viewPrompter">프롬프터</button>
+                </div>
+                <div class="font-controls">
+                  <button id="fontDownButton" class="chrome-button bordered" type="button" data-i18n-title="fontDownTitle" title="글자 작게">A-</button>
+                  <button id="fontUpButton" class="chrome-button bordered" type="button" data-i18n-title="fontUpTitle" title="글자 크게">A+</button>
+                </div>
+                <button id="exportScriptButton" class="chrome-button bordered" type="button" data-i18n="exportScript" data-i18n-title="exportScriptTitle" title="텍스트 파일(.txt)로 내보내기">내보내기</button>
+              </div>
+            </div>
+            <button class="rail-arrow rail-next" type="button" data-i18n-title="scrollRightTitle" title="오른쪽으로 스크롤" aria-label="Scroll right" hidden><span aria-hidden="true"><svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg></span></button>
+          </div>
+
+          <div id="stagePanes" class="stage-panes view-split">
+            <section class="pane editor-pane">
+              <div class="pane-label">
+                <span data-i18n="editorPaneLabel">원고 편집 · 붙여넣기 및 자유 수정</span>
+                <span id="editorStats" class="pane-meta tabular">0자 · 0문장</span>
+              </div>
+              <textarea
+                id="scriptTextarea"
+                spellcheck="false"
+                data-i18n-placeholder="editorPlaceholder"
+                placeholder="여기에 주일 광고 스크립트를 복사해서 붙여넣고 자유롭게 수정하세요.&#10;&#10;빈 줄로 문단을 나누면 문단 사이에 설정한 쉼 시간(문단 쉼)이 적용됩니다.&#10;한국어, 한/영 혼용, 영어 스크립트를 모두 자동으로 인식합니다."
+              ></textarea>
+            </section>
+
+            <section class="pane prompter-pane">
+              <div class="pane-label">
+                <span data-i18n="prompterPaneLabel">실시간 프롬프터 · 클릭=시작 · 더블클릭=바로 재생 · Shift+클릭=끝</span>
+                <span id="prompterHint" class="pane-meta tabular">준비됨</span>
+              </div>
+              <div id="prompterScroll" class="prompter-scroll">
+                <div id="prompterContent" class="prompter-content"></div>
+              </div>
+            </section>
+          </div>
+        </section>
+      </section>
+
+      <footer class="statusbar no-drag">
+        <div class="progress-wrap">
+          <div class="progress-track"><span id="progressFill"></span></div>
+          <span id="progressLabel" class="mono-dim tabular">0 / 0</span>
+        </div>
+        <span id="durationLabel" class="mono-dim tabular">~0:00</span>
+        <span id="bufferLabel" class="mono-dim buffer-stat tabular">buf 0</span>
+        <div class="level-meter" aria-hidden="true"><span id="levelBar"></span></div>
+        <div class="footer-spacer"></div>
+        <button id="settingsButton" class="link-button" type="button" data-i18n="settings">설정</button>
+        <button id="aboutButton" class="link-button" type="button" data-i18n="about">정보</button>
+      </footer>
+
+      <section id="settingsModal" class="modal-backdrop no-drag" hidden aria-labelledby="settingsTitle">
+        <div class="modal-card">
+          <button id="settingsCloseButton" class="chrome-button bordered modal-close" type="button" data-i18n="close">닫기</button>
+          <p class="modal-kicker" data-i18n="settingsKicker">설정</p>
+          <h1 id="settingsTitle" data-i18n="settingsTitle">음성 · 차임벨 · 발음 사전</h1>
+
+          <div class="settings-section">
+            <div class="section-head">
+              <h2 data-i18n="voiceSettingsHeading">기본 음성 (Supertonic 3)</h2>
+              <span id="modelStatusBadge" class="status-pill">확인 중…</span>
+            </div>
+            <label class="settings-field">
+              <span data-i18n="qualityLabel">음성 품질 (추론 단계)</span>
+              <select id="settingsTotalStep">
+                <option value="5" data-i18n="qualityFast">5단계 · 빠름</option>
+                <option value="8" selected data-i18n="qualityBalanced">8단계 · 균형 (권장)</option>
+                <option value="12" data-i18n="qualityStudio">12단계 · 고품질</option>
+              </select>
+            </label>
+            <div id="supertonicModelBox" class="model-box">
+              <div>
+                <strong data-i18n="modelTitle">Supertonic 3 ONNX (44.1 kHz, 한국어 + 영어)</strong>
+                <p id="modelPathText" class="muted-text">확인 중…</p>
+              </div>
+              <button id="downloadModelButton" class="secondary-button" type="button" data-i18n="downloadModel" hidden>모델 다운로드</button>
+            </div>
+            <div id="modelProgressWrap" class="model-progress" hidden>
+              <div class="progress-track"><span id="modelProgressBar"></span></div>
+              <span id="modelProgressText" class="mono-dim tabular">0%</span>
+            </div>
+          </div>
+
+          <div class="settings-section">
+            <h2 data-i18n="chimeHeading">예배 광고 시작 / 종료 차임벨</h2>
+            <div class="settings-grid">
+              <label class="settings-field">
+                <span data-i18n="introChime">시작 차임벨</span>
+                <div class="inline-row">
+                  <select id="settingsChimeIntro">
+                    <option value="bell-intro" data-i18n="chimeBellIntro">성전 종소리 (C-E-G)</option>
+                    <option value="westminster" data-i18n="chimeWestminster">웨스트민스터 차임</option>
+                    <option value="custom" data-i18n="chimeCustom">직접 업로드한 오디오…</option>
+                    <option value="off" data-i18n="chimeOff">끄기</option>
+                  </select>
+                  <button id="testIntroChimeButton" class="chrome-button bordered" type="button" data-i18n="preview">미리듣기</button>
+                </div>
+              </label>
+              <label class="settings-field">
+                <span data-i18n="outroChime">종료 차임벨</span>
+                <div class="inline-row">
+                  <select id="settingsChimeOutro">
+                    <option value="bell-outro" data-i18n="chimeBellOutro">부드러운 종료 종소리 (G-E-C)</option>
+                    <option value="custom" data-i18n="chimeCustom">직접 업로드한 오디오…</option>
+                    <option value="off" data-i18n="chimeOff">끄기</option>
+                  </select>
+                  <button id="testOutroChimeButton" class="chrome-button bordered" type="button" data-i18n="preview">미리듣기</button>
+                </div>
+              </label>
+            </div>
+            <div class="settings-grid">
+              <label class="settings-field">
+                <span data-i18n="customIntroAudio">사용자 시작 오디오</span>
+                <div class="inline-row">
+                  <input id="settingsCustomIntroPath" type="text" readonly data-i18n-placeholder="noneSelected" placeholder="선택 안 됨">
+                  <button id="pickIntroChimeButton" class="chrome-button bordered" type="button" data-i18n="browse">찾아보기</button>
+                </div>
+              </label>
+              <label class="settings-field">
+                <span data-i18n="customOutroAudio">사용자 종료 오디오</span>
+                <div class="inline-row">
+                  <input id="settingsCustomOutroPath" type="text" readonly data-i18n-placeholder="noneSelected" placeholder="선택 안 됨">
+                  <button id="pickOutroChimeButton" class="chrome-button bordered" type="button" data-i18n="browse">찾아보기</button>
+                </div>
+              </label>
+            </div>
+            <label class="settings-field">
+              <span><span data-i18n="chimeVolume">차임벨 음량</span>: <strong id="chimeVolumeValue" class="tabular">65%</strong></span>
+              <input id="settingsChimeVolume" type="range" min="0" max="1" step="0.05" value="0.65">
+            </label>
+          </div>
+
+          <div class="settings-section">
+            <h2 data-i18n="dictHeading">발음 사전</h2>
+            <p class="muted-text"><span data-i18n="dictDescPrefix">화면 글자는 바뀌지 않고 읽을 때만 적용됩니다. 한 줄에 </span><code>원문=읽을발음</code><span data-i18n="dictDescSuffix"> 형식으로 입력하세요.</span></p>
+            <textarea id="settingsPronunciationMap" class="dict-textarea" rows="4" spellcheck="false" placeholder="QT=큐티&#10;EM=이엠&#10;KM=케이엠"></textarea>
+          </div>
+
+          <div class="modal-actions">
+            <span id="settingsMessage" class="settings-message"></span>
+            <button id="settingsSaveButton" class="primary-button" type="button" data-i18n="saveSettings">설정 저장</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="aboutModal" class="modal-backdrop no-drag" hidden aria-labelledby="aboutTitle">
+        <div class="modal-card about-card">
+          <button id="aboutCloseButton" class="chrome-button bordered modal-close" type="button" data-i18n="close">닫기</button>
+          <div class="about-header">
+            <img class="about-icon" src="/icon.png" alt="ShalomCast icon">
+            <div>
+              <p class="modal-kicker">ShalomCast</p>
+              <h1 id="aboutTitle" data-i18n="aboutSubtitle">교회 예배 광고 AI 보이스 리더</h1>
+            </div>
+          </div>
+          <dl>
+            <div>
+              <dt data-i18n="aboutEngineDt">음성 엔진</dt>
+              <dd data-i18n="aboutEngineDd">Supertonic 3 ONNX (오프라인, 44.1 kHz)</dd>
+            </div>
+            <div>
+              <dt data-i18n="aboutTemplateDt">기반 템플릿</dt>
+              <dd data-i18n="aboutTemplateDd">Murmur AI (Jimmy Park)</dd>
+            </div>
+            <div>
+              <dt data-i18n="aboutVersionDt">버전</dt>
+              <dd id="aboutVersion" class="tabular">1.0.0</dd>
+            </div>
+            <div>
+              <dt data-i18n="aboutShortcutsDt">단축키</dt>
+              <dd data-i18n="aboutShortcutsDd">Cmd/Ctrl+Enter 재생/일시정지 · Esc 정지 · Cmd/Ctrl+S 저장</dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      <div id="toast" class="toast" hidden role="status"></div>
+    </main>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

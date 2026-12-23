@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="250" viewBox="0 0 1280 250" role="img" aria-labelledby="title desc">
+  <title id="title">Korean Quick Start Banner</title>
+  <desc id="desc">Overview banner in Korean for church announcement AI voice reader.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#071211"/>
+      <stop offset="0.6" stop-color="#0d141b"/>
+      <stop offset="1" stop-color="#091a16"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#3ecf8e"/>
+      <stop offset="1" stop-color="#7dd3fc"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="250" rx="16" fill="url(#bg)" stroke="#20313d" stroke-width="1.5"/>
+  <rect x="44" y="42" width="184" height="28" rx="14" fill="#10251e" stroke="#2f7e5f"/>
+  <text x="64" y="61" fill="#8df0c4" font-family="SFMono-Regular, ui-monospace, monospace" font-size="12" font-weight="700">한국어 빠른 시작</text>
+  <text x="44" y="122" fill="#f8fafc" font-family="Apple SD Gothic Neo, Malgun Gothic, Noto Sans KR, sans-serif" font-size="36" font-weight="800">주일 광고 원고만 붙여넣으면, 예배당 방송이 준비됩니다.</text>
+  <text x="44" y="164" fill="#9fb0c3" font-family="Apple SD Gothic Neo, Malgun Gothic, Noto Sans KR, sans-serif" font-size="19">한국어 · 한영 혼용 · 영어 자동 인식 · 실시간 단어 하이라이트 · 원하는 단어부터 바로 재생</text>
+
+  <g transform="translate(44 190)" font-family="Apple SD Gothic Neo, Malgun Gothic, Noto Sans KR, sans-serif" font-size="14">
+    <rect width="206" height="32" rx="16" fill="#0f1b24" stroke="#2e4052"/>
+    <text x="20" y="21" fill="#cbd5e1">① 스크립트 복사·붙여넣기</text>
+    <rect x="222" width="194" height="32" rx="16" fill="#0f1b24" stroke="#2e4052"/>
+    <text x="242" y="21" fill="#cbd5e1">② 목소리 · 속도 · 차임벨</text>
+    <rect x="432" width="184" height="32" rx="16" fill="#0f1b24" stroke="#2e4052"/>
+    <text x="452" y="21" fill="#cbd5e1">③ 방송 PA 출력 선택</text>
+    <rect x="632" width="186" height="32" rx="16" fill="url(#accent)"/>
+    <text x="656" y="21" fill="#052317" font-weight="800">④ Play 버튼으로 송출</text>
+  </g>
+</svg>

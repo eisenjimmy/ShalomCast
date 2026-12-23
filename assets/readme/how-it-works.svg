@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="270" viewBox="0 0 1280 270" role="img" aria-labelledby="title desc">
+  <title id="title">How ShalomCast Works</title>
+  <desc id="desc">Pipeline from editable script to segment and word parser, Supertonic 3 ONNX worker thread, lookahead AudioContext buffer, PA output sink, and synchronized word highlighting.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#070a0f"/>
+      <stop offset="1" stop-color="#0d141b"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#3ecf8e"/>
+    </marker>
+  </defs>
+  <rect width="1280" height="270" rx="16" fill="url(#bg)"/>
+  <text x="48" y="46" fill="#8df0c4" font-family="SFMono-Regular, ui-monospace, Menlo, monospace" font-size="13" font-weight="700" letter-spacing="1.5">LOCAL IN-PROCESS PIPELINE · 127.0.0.1 ONLY</text>
+
+  <!-- Step 1 -->
+  <g transform="translate(48 80)">
+    <rect width="204" height="132" rx="12" fill="#10161f" stroke="#263445" stroke-width="1.5"/>
+    <text x="18" y="34" fill="#3ecf8e" font-family="SFMono-Regular, ui-monospace, monospace" font-size="11" font-weight="700">01 · EDITOR</text>
+    <text x="18" y="64" fill="#f1f5f9" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="16" font-weight="700">Bulletin Script</text>
+    <text x="18" y="90" fill="#94a3b8" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="12">Copy-paste Korean,</text>
+    <text x="18" y="108" fill="#94a3b8" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="12">mixed, or English text</text>
+  </g>
+  <line x1="252" y1="146" x2="292" y2="146" stroke="#3ecf8e" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Step 2 -->
+  <g transform="translate(296 80)">
+    <rect width="204" height="132" rx="12" fill="#10161f" stroke="#263445" stroke-width="1.5"/>
+    <text x="18" y="34" fill="#3ecf8e" font-family="SFMono-Regular, ui-monospace, monospace" font-size="11" font-weight="700">02 · PARSER</text>
+    <text x="18" y="64" fill="#f1f5f9" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="16" font-weight="700">Segment &amp; Tokens</text>
+    <text x="18" y="90" fill="#94a3b8" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="12">Syllable weights, char</text>
+    <text x="18" y="108" fill="#94a3b8" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="12">offsets &amp; range slices</text>
+  </g>
+  <line x1="500" y1="146" x2="540" y2="146" stroke="#3ecf8e" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Step 3 -->
+  <g transform="translate(544 80)">
+    <rect width="204" height="132" rx="12" fill="#0f211c" stroke="#2f7e5f" stroke-width="1.5"/>
+    <text x="18" y="34" fill="#8df0c4" font-family="SFMono-Regular, ui-monospace, monospace" font-size="11" font-weight="700">03 · ONNX WORKER</text>
+    <text x="18" y="64" fill="#f1f5f9" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="16" font-weight="700">Supertonic 3</text>
+    <text x="18" y="90" fill="#a7f3d0" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="12">44.1 kHz WAV + active</text>
+    <text x="18" y="108" fill="#a7f3d0" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="12">RMS envelope (RTF ~0.2)</text>
+  </g>
+  <line x1="748" y1="146" x2="788" y2="146" stroke="#3ecf8e" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Step 4 -->
+  <g transform="translate(792 80)">
+    <rect width="204" height="132" rx="12" fill="#10161f" stroke="#263445" stroke-width="1.5"/>
+    <text x="18" y="34" fill="#7dd3fc" font-family="SFMono-Regular, ui-monospace, monospace" font-size="11" font-weight="700">04 · PRE-BUFFER</text>
+    <text x="18" y="64" fill="#f1f5f9" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="16" font-weight="700">AudioContext Queue</text>
+    <text x="18" y="90" fill="#94a3b8" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="12">3-segment lookahead,</text>
+    <text x="18" y="108" fill="#94a3b8" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="12">live speed &amp; PA sink</text>
+  </g>
+  <line x1="996" y1="146" x2="1036" y2="146" stroke="#3ecf8e" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Step 5 -->
+  <g transform="translate(1040 80)">
+    <rect width="192" height="132" rx="12" fill="#10161f" stroke="#263445" stroke-width="1.5"/>
+    <text x="18" y="34" fill="#eab95a" font-family="SFMono-Regular, ui-monospace, monospace" font-size="11" font-weight="700">05 · OUTPUT</text>
+    <text x="18" y="64" fill="#f1f5f9" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="16" font-weight="700">Booth &amp; Screen</text>
+    <text x="18" y="90" fill="#94a3b8" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="12">Word-synced highlight</text>
+    <text x="18" y="108" fill="#94a3b8" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="12">+ intro/outro chimes</text>
+  </g>
+
+  <text x="48" y="242" fill="#64748b" font-family="SFMono-Regular, ui-monospace, monospace" font-size="11.5">Fallback engines available in Settings: OS native TTS (macOS say / Windows SAPI) · OpenAI-compatible HTTP /v1/audio/speech</text>
+</svg>
