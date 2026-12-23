@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import fsp from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import * as ort from "onnxruntime-node";
@@ -27,16 +28,16 @@ export const SUPERTONIC_FILES = [
 ];
 
 export const SUPERTONIC_VOICES = [
-  { id: "F2", gender: "F", kind: "base", label: "F2 · 밝고 높은 여성 (High Bright F)" },
-  { id: "F4", gender: "F", kind: "base", label: "F4 · 경쾌한 여성 (Lively Mid-High F)" },
-  { id: "F1", gender: "F", kind: "base", label: "F1 · 따뜻한 표준 여성 (Warm Standard F)" },
-  { id: "F3", gender: "F", kind: "base", label: "F3 · 차분한 중음 여성 (Calm Alto F)" },
-  { id: "F5", gender: "F", kind: "base", label: "F5 · 낮고 안정된 여성 (Deep Anchor F)" },
-  { id: "M1", gender: "M", kind: "base", label: "M1 · 밝고 부드러운 남성 (Bright Tenor M)" },
-  { id: "M4", gender: "M", kind: "base", label: "M4 · 표준 아나운서 남성 (Steady Host M)" },
-  { id: "M2", gender: "M", kind: "base", label: "M2 · 진중한 저음 남성 (Warm Baritone M)" },
-  { id: "M3", gender: "M", kind: "base", label: "M3 · 또렷한 저음 남성 (Crisp Baritone M)" },
-  { id: "M5", gender: "M", kind: "base", label: "M5 · 가장 깊은 저음 남성 (Deep Bass M)" },
+  { id: "F2", gender: "F", kind: "base", label: "미리암 · 밝고 높은 여성", labelEn: "Miriam · High Bright F" },
+  { id: "F4", gender: "F", kind: "base", label: "라헬 · 경쾌한 여성", labelEn: "Rachel · Lively Mid-High F" },
+  { id: "F1", gender: "F", kind: "base", label: "한나 · 따뜻한 표준 여성", labelEn: "Hannah · Warm Standard F" },
+  { id: "F3", gender: "F", kind: "base", label: "룻 · 차분한 중음 여성", labelEn: "Ruth · Calm Alto F" },
+  { id: "F5", gender: "F", kind: "base", label: "드보라 · 낮고 안정된 여성", labelEn: "Deborah · Deep Anchor F" },
+  { id: "M1", gender: "M", kind: "base", label: "요셉 · 밝고 부드러운 남성", labelEn: "Joseph · Bright Tenor M" },
+  { id: "M4", gender: "M", kind: "base", label: "다윗 · 표준 아나운서 남성", labelEn: "David · Steady Host M" },
+  { id: "M2", gender: "M", kind: "base", label: "사무엘 · 진중한 저음 남성", labelEn: "Samuel · Warm Baritone M" },
+  { id: "M3", gender: "M", kind: "base", label: "바울 · 또렷한 저음 남성", labelEn: "Paul · Crisp Baritone M" },
+  { id: "M5", gender: "M", kind: "base", label: "모세 · 가장 깊은 저음 남성", labelEn: "Moses · Deep Bass M" },
 ];
 
 export const SUPERTONIC_ALL_PRESETS = SUPERTONIC_VOICES;
@@ -497,6 +498,8 @@ export class SupertonicEngine {
     const sessionOptions = {
       executionProviders: ["cpu"],
       graphOptimizationLevel: "all",
+      intraOpNumThreads: Math.max(2, Math.min(4, os.cpus().length - 2)),
+      interOpNumThreads: 1,
     };
 
     const [dpOrt, textEncOrt, vectorEstOrt, vocoderOrt] = await Promise.all([

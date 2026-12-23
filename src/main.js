@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, screen, session, shell } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, screen, session, shell } from "electron";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -12,6 +12,7 @@ const defaultBounds = { width: 1180, height: 780 };
 
 app.setName(appName);
 app.setAppUserModelId("com.jimmypark.shalomcast");
+app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 
 let mainWindow = null;
 let service = null;
@@ -82,6 +83,12 @@ async function createWindow() {
     },
   });
 
+  mainWindow.webContents.setAudioMuted(false);
+  mainWindow.webContents.on("console-message", (_event, level, message) => {
+    if (level >= 2) {
+      console.warn(`[ShalomCast renderer:${level}] ${message}`);
+    }
+  });
   mainWindow.once("ready-to-show", () => mainWindow?.show());
   mainWindow.on("moved", scheduleBoundsSave);
   mainWindow.on("resized", scheduleBoundsSave);
@@ -101,12 +108,13 @@ app.whenReady().then(async () => {
   if (process.platform === "darwin" && app.dock) {
     app.dock.setIcon(path.join(appRoot, "build", "icon.png"));
   }
-  // Allow media permission queries so enumerateDevices() exposes output device labels.
+  // Allow media and clipboard-write permissions so device labels and copy buttons work.
+  const allowedPermissions = ["media", "audioCapture", "clipboard-sanitized-write"];
   session.defaultSession.setPermissionCheckHandler((_webContents, permission) => {
-    return ["media", "audioCapture"].includes(permission);
+    return allowedPermissions.includes(permission);
   });
   session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
-    callback(["media", "audioCapture"].includes(permission));
+    callback(allowedPermissions.includes(permission));
   });
 
   try {
@@ -114,6 +122,7 @@ app.whenReady().then(async () => {
       appRoot,
       dataRoot: app.getPath("userData"),
       resourcesRoot: process.resourcesPath,
+      safeStorage,
     });
     await service.start();
     await createWindow();
@@ -134,6 +143,13 @@ app.on("window-all-closed", () => {
 
 process.on("SIGINT", () => app.quit());
 process.on("SIGTERM", () => app.quit());
+process.on("exit", () => {
+  try {
+    service?.killSync?.();
+  } catch {
+    // Ignore shutdown errors.
+  }
+});
 
 app.on("before-quit", (event) => {
   if (quitting) return;
@@ -200,6 +216,18 @@ ipcMain.handle("shalomcast:save-text-file", async (_event, options = {}) => {
   return { canceled: false, filePath: result.filePath };
 });
 
+ipcMain.handle("shalomcast:save-binary-file", async (_event, options = {}) => {
+  const b64 = typeof options.base64 === "string" ? options.base64 : "";
+  const result = await dialog.showSaveDialog(mainWindow, {
+    title: typeof options.title === "string" ? options.title : "Save file",
+    defaultPath: typeof options.defaultPath === "string" ? options.defaultPath : "shalomcast-qr.png",
+    filters: [{ name: "PNG Image", extensions: ["png"] }],
+  });
+  if (result.canceled || !result.filePath) return { canceled: true };
+  await writeFile(result.filePath, Buffer.from(b64, "base64"));
+  return { canceled: false, filePath: result.filePath };
+});
+
 ipcMain.handle("shalomcast:select-audio-file", async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
     title: "Select audio file",
@@ -215,4 +243,9 @@ ipcMain.handle("shalomcast:open-external", (_event, url) => {
     return shell.openExternal(url);
   }
   return null;
+});
+
+ipcMain.handle("shalomcast:copy-text", (_event, text) => {
+  clipboard.writeText(String(text || ""));
+  return true;
 });

@@ -6,6 +6,7 @@ import {
 } from "./segments.js";
 import { ChimePlayer } from "./chime.js";
 import { t } from "./i18n.js";
+import { createLiveViewController } from "./live-view.js";
 
 const bridge = window.shalomCast || null;
 const LOOKAHEAD = 3;
@@ -93,6 +94,10 @@ const el = {
 
   settingsModal: document.getElementById("settingsModal"),
   settingsCloseButton: document.getElementById("settingsCloseButton"),
+  settingsTabBtnAnnouncements: document.getElementById("settingsTabBtnAnnouncements"),
+  settingsTabBtnLive: document.getElementById("settingsTabBtnLive"),
+  settingsTabAnnouncements: document.getElementById("settingsTabAnnouncements"),
+  settingsTabLive: document.getElementById("settingsTabLive"),
   modelStatusBadge: document.getElementById("modelStatusBadge"),
   settingsTotalStep: document.getElementById("settingsTotalStep"),
   supertonicModelBox: document.getElementById("supertonicModelBox"),
@@ -159,12 +164,13 @@ function tr(key, vars = {}) {
 function setPrompterHint(key, vars = {}) {
   state.hintKey = key;
   state.hintVars = vars;
-  el.prompterHint.textContent = tr(key, vars);
+  if (el.prompterHint) el.prompterHint.textContent = tr(key, vars);
 }
 
 function setSaveState(key) {
   state.saveStateKey = key;
   el.saveStateLabel.textContent = tr(key);
+  el.saveStateLabel.hidden = key === "saved";
   el.saveStateLabel.classList.toggle("dirty", key === "saving");
 }
 
@@ -191,7 +197,9 @@ function applyUiLocale(locale) {
   renderScriptsList();
   renderMarkers();
   const raw = el.scriptTextarea.value;
-  el.editorStats.textContent = tr("editorStats", { chars: raw.length.toLocaleString(), segs: state.parsed.segments.length });
+  if (el.editorStats) {
+    el.editorStats.textContent = tr("editorStats", { chars: raw.length.toLocaleString(), segs: state.parsed.segments.length });
+  }
   if (!state.parsed.paragraphs.length) {
     const emptyEl = el.prompterContent.querySelector(".prompter-empty");
     if (emptyEl) emptyEl.textContent = tr("prompterEmpty");
@@ -316,6 +324,8 @@ class AnnouncerPlayer {
     this.abortControllers = new Set();
 
     this.activeSource = null;
+    this.previewSource = null;
+    this.currentSinkId = "";
     this.activeItem = null;
     this.activeAudioStartedAtCtx = 0; // ctx.currentTime snapshot when rate segment started
     this.activeMediaOffsetSec = 0;    // offset within item's audioBuffer at that snapshot
@@ -381,9 +391,12 @@ class AnnouncerPlayer {
       this.voiceGainNode.connect(this.gainNode);
 
       this.applyVoiceDsp(state.settings);
-      await this.applyOutputDevice(state.settings?.outputDeviceId || "");
+      const savedSink = String(state.settings?.outputDeviceId || "");
+      if (savedSink) {
+        await this.applyOutputDevice(savedSink);
+      }
     }
-    if (this.audioCtx.state === "suspended") {
+    if (this.audioCtx.state !== "running") {
       await this.audioCtx.resume();
     }
     return this.audioCtx;
@@ -415,12 +428,16 @@ class AnnouncerPlayer {
 
   async applyOutputDevice(deviceId) {
     if (!this.audioCtx || typeof this.audioCtx.setSinkId !== "function") return;
+    const nextId = String(deviceId || "");
+    if (!nextId && !this.currentSinkId) return;
     try {
-      await this.audioCtx.setSinkId(deviceId || "");
+      await this.audioCtx.setSinkId(nextId);
+      this.currentSinkId = nextId;
     } catch (err) {
       console.warn("[ShalomCast] setSinkId failed, falling back to default:", err.message);
       try {
         await this.audioCtx.setSinkId("");
+        this.currentSinkId = "";
       } catch {
         // Ignore fallback error.
       }
@@ -579,6 +596,8 @@ class AnnouncerPlayer {
       showToast(tr("toastNoScript"), true);
       return;
     }
+    await this.ensureAudioContext().catch(() => {});
+    if (liveView) await liveView.pauseIfActiveForAnnouncements();
 
     this.stop({ keepHighlights: false });
     const runId = this.runId;
@@ -936,7 +955,7 @@ class AnnouncerPlayer {
     const total = this.queue.length || state.parsed.segments.length;
     const current = this.currentIdx >= 0 ? this.currentIdx + 1 : 0;
     el.progressLabel.textContent = `${current} / ${total}`;
-    el.bufferLabel.textContent = `buf ${this.bufferCache.size}`;
+    if (el.bufferLabel) el.bufferLabel.textContent = `buf ${this.bufferCache.size}`;
     if (this.mode === "idle") {
       el.progressFill.style.width = "0%";
     }
@@ -1076,7 +1095,9 @@ function renderPrompter() {
   state.activeWordEl = null;
   state.lastWordKey = "";
 
-  el.editorStats.textContent = tr("editorStats", { chars: raw.length.toLocaleString(), segs: state.parsed.segments.length });
+  if (el.editorStats) {
+    el.editorStats.textContent = tr("editorStats", { chars: raw.length.toLocaleString(), segs: state.parsed.segments.length });
+  }
   const est = estimateScriptDurationSec(
     raw,
     state.settings?.speed || 1.0,
@@ -1317,14 +1338,18 @@ async function deleteScript(script) {
 
 // --- Settings, Voices, Output Devices -----------------------------------
 
+function voiceLabel(v) {
+  return state.uiLocale === "en" ? (v.labelEn || v.label || v.name || v.id) : (v.label || v.name || v.id);
+}
+
 function appendVoiceOptGroup(parent, label, items) {
-  if (!items.length) return;
+  if (!items || !items.length) return;
   const group = document.createElement("optgroup");
   group.label = label;
   for (const v of items) {
     const opt = document.createElement("option");
     opt.value = v.id;
-    opt.textContent = v.label || v.name || v.id;
+    opt.textContent = voiceLabel(v);
     group.appendChild(opt);
   }
   parent.appendChild(group);
@@ -1351,7 +1376,6 @@ function populateVoices() {
     appendVoiceOptGroup(el.voiceSelect, tr("groupBase"), base);
     allIds.push(...base.map((v) => v.id));
   }
-
   if (allIds.includes(current)) {
     el.voiceSelect.value = current;
   } else if (allIds.length) {
@@ -1392,15 +1416,19 @@ function updateEngineBadge() {
   if (st?.state === "ready") {
     el.engineBadge.textContent = tr("badgeSupertonicReady");
     el.engineBadge.dataset.state = "ready";
+    el.engineBadge.hidden = true;
   } else if (st?.state === "loading") {
     el.engineBadge.textContent = tr("badgeSupertonicLoading");
     el.engineBadge.dataset.state = "busy";
+    el.engineBadge.hidden = false;
   } else if (st?.state === "missing") {
     el.engineBadge.textContent = tr("badgeSupertonicMissing");
     el.engineBadge.dataset.state = "busy";
+    el.engineBadge.hidden = false;
   } else if (st?.state === "error") {
     el.engineBadge.textContent = tr("badgeSupertonicError", { active });
     el.engineBadge.dataset.state = "error";
+    el.engineBadge.hidden = false;
   }
 
   // Modal status badge
@@ -1468,7 +1496,15 @@ function applySettingsToControls() {
   }
 }
 
-function openSettingsModal() {
+function setSettingsTab(tab) {
+  const isLive = tab === "live";
+  if (el.settingsTabAnnouncements) el.settingsTabAnnouncements.hidden = isLive;
+  if (el.settingsTabLive) el.settingsTabLive.hidden = !isLive;
+  if (el.settingsTabBtnAnnouncements) el.settingsTabBtnAnnouncements.classList.toggle("active", !isLive);
+  if (el.settingsTabBtnLive) el.settingsTabBtnLive.classList.toggle("active", isLive);
+}
+
+function openSettingsModal(initialTab) {
   const s = state.settings;
   el.settingsTotalStep.value = String(s.totalStep || 8);
   el.settingsChimeIntro.value = s.chimeIntro || "bell-intro";
@@ -1479,6 +1515,11 @@ function openSettingsModal() {
   el.chimeVolumeValue.textContent = `${Math.round((s.chimeVolume ?? 0.65) * 100)}%`;
   el.settingsPronunciationMap.value = s.pronunciationMap || "";
   el.settingsMessage.textContent = "";
+  const targetTab = (initialTab === "live" || initialTab === "announcements")
+    ? initialTab
+    : (liveView && liveView.isLiveTabActive() ? "live" : "announcements");
+  setSettingsTab(targetTab);
+  if (liveView) liveView.syncSettingsModal();
   el.settingsModal.hidden = false;
   refreshStatus();
 }
@@ -1499,7 +1540,9 @@ async function refreshStatus() {
     state.status = await apiJson("/api/status");
     updateEngineBadge();
     populateVoices();
-    const busy = state.status?.supertonic?.state === "loading" || state.status?.modelDownload?.running;
+    const busy =
+      state.status?.supertonic?.state === "loading" ||
+      state.status?.modelDownload?.running;
     if (busy) {
       clearTimeout(state.statusPollTimer);
       state.statusPollTimer = setTimeout(refreshStatus, 1000);
@@ -1696,6 +1739,13 @@ function bindEvents() {
   el.previewVoiceButton.addEventListener("click", async () => {
     el.previewVoiceButton.disabled = true;
     try {
+      const ctx = await player.ensureAudioContext();
+      if (player.previewSource) {
+        try {
+          player.previewSource.stop();
+        } catch {}
+        player.previewSource = null;
+      }
       const sample = state.settings?.language === "en"
         ? "Welcome to Sunday worship. Announcements will begin shortly."
         : "샬롬, 주일 예배 광고를 안내해 드리겠습니다.";
@@ -1712,11 +1762,15 @@ function bindEvents() {
       });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Preview failed");
       const buf = await res.arrayBuffer();
-      const ctx = await player.ensureAudioContext();
+      if (ctx.state !== "running") await ctx.resume();
       const audioBuf = await ctx.decodeAudioData(buf.slice(0));
       const src = ctx.createBufferSource();
       src.buffer = audioBuf;
       src.connect(player.voiceInputNode || player.gainNode);
+      player.previewSource = src;
+      src.onended = () => {
+        if (player.previewSource === src) player.previewSource = null;
+      };
       src.start();
     } catch (err) {
       showToast(tr("toastPreviewFailed", { msg: err.message }), true);
@@ -1785,8 +1839,14 @@ function bindEvents() {
   const closeSettingsModal = () => {
     el.settingsModal.hidden = true;
   };
-  el.settingsButton.addEventListener("click", openSettingsModal);
+  el.settingsButton.addEventListener("click", () => openSettingsModal());
   el.settingsCloseButton.addEventListener("click", closeSettingsModal);
+  if (el.settingsTabBtnAnnouncements) {
+    el.settingsTabBtnAnnouncements.addEventListener("click", () => setSettingsTab("announcements"));
+  }
+  if (el.settingsTabBtnLive) {
+    el.settingsTabBtnLive.addEventListener("click", () => setSettingsTab("live"));
+  }
   el.settingsChimeVolume.addEventListener("input", () => {
     el.chimeVolumeValue.textContent = `${Math.round(Number(el.settingsChimeVolume.value) * 100)}%`;
   });
@@ -1831,7 +1891,9 @@ function bindEvents() {
         chimeCustomOutroPath: el.settingsCustomOutroPath.value,
         chimeVolume: Number(el.settingsChimeVolume.value),
         pronunciationMap: el.settingsPronunciationMap.value,
+        ...(liveView ? liveView.collectSettingsUpdates() : {}),
       });
+      if (liveView) liveView.refreshStatus();
       refreshStatus();
       el.settingsMessage.textContent = tr("settingsSavedMsg");
       showToast(tr("toastSettingsSaved"));
@@ -1859,18 +1921,19 @@ function bindEvents() {
   // Keyboard shortcuts
   window.addEventListener("keydown", (ev) => {
     const inEditable = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName);
-    if ((ev.metaKey || ev.ctrlKey) && ev.key === "Enter") {
+    const inLiveTab = Boolean(liveView && liveView.isLiveTabActive());
+    if ((ev.metaKey || ev.ctrlKey) && ev.key === "Enter" && !inLiveTab) {
       ev.preventDefault();
       player.togglePlayPause();
-    } else if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "s") {
+    } else if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "s" && !inLiveTab) {
       ev.preventDefault();
       saveActiveScript();
       showToast(tr("toastSaved"));
     } else if (ev.key === "Escape") {
       if (!el.settingsModal.hidden) closeSettingsModal();
       else if (!el.aboutModal.hidden) el.aboutModal.hidden = true;
-      else player.stop();
-    } else if (ev.key === " " && !inEditable) {
+      else if (!inLiveTab) player.stop();
+    } else if (ev.key === " " && !inEditable && !inLiveTab) {
       ev.preventDefault();
       player.togglePlayPause();
     }
@@ -1884,8 +1947,23 @@ function bindEvents() {
 
 // --- Boot ----------------------------------------------------------------
 
+const liveView = createLiveViewController({
+  bridge,
+  apiJson,
+  tr,
+  showToast,
+  getSettings: () => state.settings,
+  getStatus: () => state.status,
+  onOpenSettings: () => openSettingsModal("live"),
+  onSwitchToLive: () => {
+    if (player.mode !== "idle") player.stop();
+    refreshScrollRails();
+  },
+});
+
 async function boot() {
   bindEvents();
+  liveView.bindEvents();
   try {
     if (bridge) {
       const cfg = await bridge.getConfig();
@@ -1910,10 +1988,12 @@ async function boot() {
     if (state.status?.supertonic?.state === "loading") {
       state.statusPollTimer = setTimeout(refreshStatus, 1000);
     }
+    liveView.refreshStatus();
   } catch (err) {
     showToast(tr("toastInitError", { msg: err.message }), true);
     el.engineBadge.textContent = tr("badgeStartupError");
     el.engineBadge.dataset.state = "error";
+    el.engineBadge.hidden = false;
   }
 }
 

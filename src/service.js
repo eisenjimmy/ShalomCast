@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { createReadStream } from "node:fs";
 import fsp from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tmpdir, totalmem } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
@@ -15,6 +15,8 @@ import {
   downloadSupertonicModel,
   isSupertonicModelReady,
 } from "./supertonic.js";
+import { createSecretStore } from "./secrets.js";
+import { createLivePipeline } from "./live/pipeline.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rendererRoot = path.join(__dirname, "renderer");
@@ -63,6 +65,19 @@ const DEFAULT_SETTINGS = {
   httpTtsVoice: "",
   fontSize: 22,
   pronunciationMap: "QT=큐티\nEM=이엠\nKM=케이엠\nCM=씨엠",
+  // Live Korean -> English worship translation (non-secret preferences)
+  liveChurchName: "ShalomCast Live",
+  livePublicUrl: "",
+  liveTranslatorMode: "cloud", // cloud | local-gemma
+  liveLocalModelTier: totalmem() >= 28 * 1024 ** 3 ? "12b" : "4b", // 4b | 12b
+  liveTranslatorEndpoint: "https://api.openai.com/v1/chat/completions",
+  liveTranslatorModel: "gpt-6-luna",
+  liveVoice: "F1",
+  liveInputDeviceId: "",
+  liveInputDeviceLabel: "",
+  liveBoothOutputEnabled: false,
+  liveBoothOutputDeviceId: "",
+  liveGlossary: "대강절=Advent\n권사님=Senior Deaconess\n장로님=Elder\n집사님=Deacon\n성찬식=Holy Communion\n수요예배=Wednesday Worship Service",
 };
 
 function cleanText(value) {
@@ -96,7 +111,7 @@ function sendJson(res, status, value) {
     "Content-Type": "application/json; charset=utf-8",
     "Content-Length": payload.length,
     "Cache-Control": "no-store",
-    "Access-Control-Allow-Origin": "*",
+    "X-Content-Type-Options": "nosniff",
   });
   res.end(payload);
 }
@@ -550,11 +565,12 @@ function defaultSeedScripts() {
   ];
 }
 
-export async function createAnnouncerService({ appRoot, dataRoot = appRoot, resourcesRoot = appRoot }) {
+export async function createAnnouncerService({ appRoot, dataRoot = appRoot, resourcesRoot = appRoot, safeStorage = null }) {
   const settingsFile = path.join(dataRoot, "settings.json");
   const scriptsDir = path.join(dataRoot, "scripts");
   const host = process.env.SHALOMCAST_HOST || "127.0.0.1";
   const requestedPort = Number(process.env.SHALOMCAST_PORT || 49160);
+  const secretStore = createSecretStore({ dataRoot, safeStorage });
 
   let settings = { ...DEFAULT_SETTINGS };
   let server = null;
@@ -564,6 +580,22 @@ export async function createAnnouncerService({ appRoot, dataRoot = appRoot, reso
   const supertonic = new SupertonicWorkerClient();
   const nativeTts = new NativeTtsClient();
   const httpTts = new HttpTtsClient();
+
+  const livePipeline = createLivePipeline({
+    appRoot,
+    dataRoot,
+    getSettings: () => settings,
+    getSecret: (key) => secretStore.get(key),
+    synthesizeEnglish: (text, opts) => handleSynthesize({
+      text,
+      engine: "supertonic",
+      lang: "en",
+      voice: opts?.voice || settings.liveVoice || "F1",
+      speed: opts?.speed ?? 1.0,
+      totalStep: opts?.totalStep ?? 5,
+      skipPronunciationMap: true,
+    }),
+  });
 
   function modelDirCandidates() {
     return [
@@ -582,8 +614,14 @@ export async function createAnnouncerService({ appRoot, dataRoot = appRoot, reso
   }
 
   async function loadSettings() {
+    await secretStore.load();
     try {
       const parsed = JSON.parse(await fsp.readFile(settingsFile, "utf8"));
+      // Migrate legacy plaintext httpTtsApiKey into secretStore.
+      if (parsed && typeof parsed.httpTtsApiKey === "string" && parsed.httpTtsApiKey.trim()) {
+        await secretStore.set("httpTtsApiKey", parsed.httpTtsApiKey);
+        delete parsed.httpTtsApiKey;
+      }
       settings = sanitizeSettings({ ...DEFAULT_SETTINGS, ...parsed });
     } catch {
       settings = { ...DEFAULT_SETTINGS };
@@ -599,7 +637,9 @@ export async function createAnnouncerService({ appRoot, dataRoot = appRoot, reso
     return {
       uiLocale: raw.uiLocale === "en" ? "en" : "ko",
       ttsEngine: allowedEngines.has(raw.ttsEngine) ? raw.ttsEngine : "auto",
-      voice: typeof raw.voice === "string" && raw.voice.trim() ? raw.voice.trim() : DEFAULT_VOICE_ID,
+      voice: typeof raw.voice === "string" && raw.voice.trim() && !raw.voice.trim().startsWith("pulip:") && !raw.voice.trim().startsWith("announcer:")
+        ? raw.voice.trim()
+        : DEFAULT_VOICE_ID,
       language: allowedLangs.has(raw.language) ? raw.language : "auto",
       speed: clamp(raw.speed, 1.0, 0.6, 1.6),
       pauseGapMs: Math.round(clamp(raw.pauseGapMs, 500, 0, 3000)),
@@ -620,18 +660,51 @@ export async function createAnnouncerService({ appRoot, dataRoot = appRoot, reso
       chimeCustomOutroPath: typeof raw.chimeCustomOutroPath === "string" ? raw.chimeCustomOutroPath : "",
       httpTtsEndpoint: typeof raw.httpTtsEndpoint === "string" ? raw.httpTtsEndpoint.trim() : DEFAULT_SETTINGS.httpTtsEndpoint,
       httpTtsModel: typeof raw.httpTtsModel === "string" ? raw.httpTtsModel.trim() : DEFAULT_SETTINGS.httpTtsModel,
-      httpTtsApiKey: typeof raw.httpTtsApiKey === "string" ? raw.httpTtsApiKey : "",
+      httpTtsApiKey: "",
       httpTtsVoice: typeof raw.httpTtsVoice === "string" ? raw.httpTtsVoice.trim() : "",
       fontSize: Math.round(clamp(raw.fontSize, 22, 14, 42)),
       pronunciationMap: typeof raw.pronunciationMap === "string" ? raw.pronunciationMap : DEFAULT_SETTINGS.pronunciationMap,
+      liveChurchName: typeof raw.liveChurchName === "string" && raw.liveChurchName.trim() ? raw.liveChurchName.trim().slice(0, 80) : DEFAULT_SETTINGS.liveChurchName,
+      livePublicUrl: typeof raw.livePublicUrl === "string" ? raw.livePublicUrl.trim().replace(/\/+$/, "") : "",
+      liveTranslatorMode: raw.liveTranslatorMode === "local-gemma" ? "local-gemma" : "cloud",
+      liveLocalModelTier: raw.liveLocalModelTier === "12b" ? "12b" : "4b",
+      liveTranslatorEndpoint: typeof raw.liveTranslatorEndpoint === "string" && raw.liveTranslatorEndpoint.trim() ? raw.liveTranslatorEndpoint.trim() : DEFAULT_SETTINGS.liveTranslatorEndpoint,
+      liveTranslatorModel: typeof raw.liveTranslatorModel === "string" && raw.liveTranslatorModel.trim() ? raw.liveTranslatorModel.trim() : DEFAULT_SETTINGS.liveTranslatorModel,
+      liveVoice: typeof raw.liveVoice === "string" && raw.liveVoice.trim() ? raw.liveVoice.trim() : DEFAULT_SETTINGS.liveVoice,
+      liveInputDeviceId: typeof raw.liveInputDeviceId === "string" ? raw.liveInputDeviceId : "",
+      liveInputDeviceLabel: typeof raw.liveInputDeviceLabel === "string" ? raw.liveInputDeviceLabel : "",
+      liveBoothOutputEnabled: Boolean(raw.liveBoothOutputEnabled),
+      liveBoothOutputDeviceId: typeof raw.liveBoothOutputDeviceId === "string" ? raw.liveBoothOutputDeviceId : "",
+      liveGlossary: typeof raw.liveGlossary === "string" ? raw.liveGlossary : DEFAULT_SETTINGS.liveGlossary,
     };
   }
 
-  async function saveSettings(updates) {
-    settings = sanitizeSettings({ ...settings, ...updates });
+  async function saveSettings(updates = {}) {
+    const cleanUpdates = { ...updates };
+    // Never write API keys or tunnel tokens to plaintext settings.json.
+    if ("openaiApiKey" in cleanUpdates) {
+      if (cleanUpdates.openaiApiKey !== undefined) await secretStore.set("openaiApiKey", cleanUpdates.openaiApiKey);
+      delete cleanUpdates.openaiApiKey;
+    }
+    if ("cloudflareTunnelToken" in cleanUpdates) {
+      if (cleanUpdates.cloudflareTunnelToken !== undefined) await secretStore.set("cloudflareTunnelToken", cleanUpdates.cloudflareTunnelToken);
+      delete cleanUpdates.cloudflareTunnelToken;
+    }
+    if ("httpTtsApiKey" in cleanUpdates) {
+      if (cleanUpdates.httpTtsApiKey !== undefined) await secretStore.set("httpTtsApiKey", cleanUpdates.httpTtsApiKey);
+      delete cleanUpdates.httpTtsApiKey;
+    }
+    settings = sanitizeSettings({ ...settings, ...cleanUpdates });
     await fsp.mkdir(path.dirname(settingsFile), { recursive: true });
     await fsp.writeFile(settingsFile, `${JSON.stringify(settings, null, 2)}\n`, "utf8");
     return settings;
+  }
+
+  function publicSettings() {
+    return {
+      ...settings,
+      secrets: secretStore.summary(),
+    };
   }
 
   async function ensureScriptsSeeded() {
@@ -753,7 +826,9 @@ export async function createAnnouncerService({ appRoot, dataRoot = appRoot, reso
     const rawText = String(body.text || "").trim();
     if (!rawText) throw new Error("No text provided.");
 
-    const processedText = applyPronunciationMap(rawText, settings.pronunciationMap);
+    const processedText = body.skipPronunciationMap
+      ? rawText
+      : applyPronunciationMap(rawText, settings.pronunciationMap);
     const voiceId = body.voice || settings.voice || DEFAULT_VOICE_ID;
     const requestedEngine = body.engine || settings.ttsEngine || "auto";
     const options = {
@@ -766,7 +841,7 @@ export async function createAnnouncerService({ appRoot, dataRoot = appRoot, reso
     };
 
     if (requestedEngine === "http") {
-      return httpTts.synthesize(processedText, options, settings);
+      return httpTts.synthesize(processedText, options, { ...settings, httpTtsApiKey: secretStore.get("httpTtsApiKey") });
     }
     if (requestedEngine === "native") {
       return nativeTts.synthesize(processedText, options);
@@ -794,17 +869,133 @@ export async function createAnnouncerService({ appRoot, dataRoot = appRoot, reso
     }
 
     if (req.method === "GET" && pathname === "/api/settings") {
-      return sendJson(res, 200, { ok: true, settings, status: await statusPayload() });
+      return sendJson(res, 200, { ok: true, settings: publicSettings(), status: await statusPayload() });
     }
 
     if (req.method === "PUT" && pathname === "/api/settings") {
       try {
         const body = await readJsonBody(req);
-        const updated = await saveSettings(body);
-        return sendJson(res, 200, { ok: true, settings: updated, status: await statusPayload() });
+        await saveSettings(body);
+        return sendJson(res, 200, { ok: true, settings: publicSettings(), status: await statusPayload() });
       } catch (err) {
         return sendJson(res, 400, { ok: false, error: err.message });
       }
+    }
+
+    // --- Live Translation Control Routes (127.0.0.1:49160 only) ---
+    if (req.method === "GET" && pathname === "/api/live/status") {
+      return sendJson(res, 200, { ok: true, live: await livePipeline.getStatus() });
+    }
+    if (req.method === "GET" && pathname === "/api/live/events") {
+      return livePipeline.attachBoothEvents(req, res);
+    }
+    if (req.method === "POST" && pathname === "/api/live/audio") {
+      try {
+        const raw = await readRawBody(req, 512 * 1024);
+        const usable = raw.length - (raw.length % 2);
+        const ab = raw.buffer.slice(raw.byteOffset, raw.byteOffset + usable);
+        livePipeline.pushAudioPcm16(new Int16Array(ab));
+        res.writeHead(204);
+        res.end();
+        return;
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+    if (req.method === "POST" && pathname === "/api/live/start") {
+      try {
+        return sendJson(res, 200, { ok: true, live: await livePipeline.startLive() });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+    if (req.method === "POST" && pathname === "/api/live/pause") {
+      return sendJson(res, 200, { ok: true, live: await livePipeline.pauseLive() });
+    }
+    if (req.method === "POST" && pathname === "/api/live/resume") {
+      return sendJson(res, 200, { ok: true, live: await livePipeline.resumeLive() });
+    }
+    if (req.method === "POST" && pathname === "/api/live/stop") {
+      return sendJson(res, 200, { ok: true, live: await livePipeline.stopLive() });
+    }
+    if (req.method === "POST" && pathname === "/api/live/clear") {
+      livePipeline.clearTranscript();
+      return sendJson(res, 200, { ok: true });
+    }
+    if (req.method === "POST" && pathname === "/api/live/demo") {
+      try {
+        return sendJson(res, 200, await livePipeline.runDemo());
+      } catch (err) {
+        return sendJson(res, 500, { ok: false, error: err.message });
+      }
+    }
+    if (req.method === "POST" && pathname === "/api/live/preflight") {
+      try {
+        return sendJson(res, 200, await livePipeline.runPreflight());
+      } catch (err) {
+        return sendJson(res, 500, { ok: false, error: err.message });
+      }
+    }
+    if (req.method === "POST" && pathname === "/api/live/download-stt") {
+      const job = livePipeline.startSttDownload();
+      return sendJson(res, 202, { ok: true, job });
+    }
+    if (req.method === "POST" && pathname === "/api/live/download-cloudflared") {
+      const job = livePipeline.startCloudflaredDownload();
+      return sendJson(res, 202, { ok: true, job });
+    }
+    if (req.method === "POST" && pathname === "/api/live/download-translator") {
+      try {
+        const body = await readJsonBody(req);
+        const tier = body.tier === "12b" ? "12b" : body.tier === "4b" ? "4b" : settings.liveLocalModelTier;
+        const job = livePipeline.startTranslatorDownload(tier);
+        return sendJson(res, 202, { ok: true, job });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+    if (req.method === "POST" && pathname === "/api/live/test-translate") {
+      try {
+        const body = await readJsonBody(req);
+        const result = await livePipeline.testTranslate(body.text);
+        return sendJson(res, 200, result);
+      } catch (err) {
+        return sendJson(res, 500, { ok: false, error: err.message });
+      }
+    }
+    if (req.method === "POST" && pathname === "/api/live/tunnel/start") {
+      try {
+        const body = await readJsonBody(req);
+        const tunnelStatus = await livePipeline.startTunnel(body.mode || "named");
+        return sendJson(res, 200, { ok: true, tunnel: tunnelStatus });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+    if (req.method === "POST" && pathname === "/api/live/tunnel/stop") {
+      const tunnelStatus = await livePipeline.stopTunnel();
+      return sendJson(res, 200, { ok: true, tunnel: tunnelStatus });
+    }
+    if (req.method === "GET" && pathname === "/api/live/qr") {
+      try {
+        const format = requestUrl.searchParams.get("format") === "png" ? "png" : "svg";
+        const target = requestUrl.searchParams.get("url") || "";
+        return sendJson(res, 200, { ok: true, ...(await livePipeline.generateQr(format, target)) });
+      } catch (err) {
+        return sendJson(res, 500, { ok: false, error: err.message });
+      }
+    }
+    const boothAudioMatch = /^\/api\/live\/booth-audio\/(\d+)$/.exec(pathname);
+    if (req.method === "GET" && boothAudioMatch) {
+      const wav = livePipeline.getBoothAudio(boothAudioMatch[1]);
+      if (!wav) return sendJson(res, 404, { ok: false, error: "Audio not found." });
+      res.writeHead(200, {
+        "Content-Type": "audio/wav",
+        "Content-Length": wav.length,
+        "Cache-Control": "no-store",
+      });
+      res.end(wav);
+      return;
     }
 
     if (req.method === "POST" && pathname === "/api/model/download") {
@@ -838,7 +1029,6 @@ export async function createAnnouncerService({ appRoot, dataRoot = appRoot, reso
           "Content-Type": "audio/wav",
           "Content-Length": result.wavBuffer.length,
           "Cache-Control": "no-store",
-          "Access-Control-Allow-Origin": "*",
           "X-ShalomCast-Engine": result.engine,
           "X-ShalomCast-Voice": encodeURIComponent(result.voice || ""),
           "X-ShalomCast-Lang": result.lang || "ko",
@@ -984,11 +1174,7 @@ export async function createAnnouncerService({ appRoot, dataRoot = appRoot, reso
         const requestUrl = new URL(req.url || "/", `http://${host}`);
         if (requestUrl.pathname.startsWith("/api/")) {
           if (req.method === "OPTIONS") {
-            res.writeHead(204, {
-              "Access-Control-Allow-Origin": "*",
-              "Access-Control-Allow-Methods": "GET,POST,PUT,DELETE,OPTIONS",
-              "Access-Control-Allow-Headers": "Content-Type",
-            });
+            res.writeHead(204);
             res.end();
             return;
           }
@@ -1011,6 +1197,15 @@ export async function createAnnouncerService({ appRoot, dataRoot = appRoot, reso
     get settings() {
       return settings;
     },
+    get listenerPort() {
+      return livePipeline.listenerPort;
+    },
+    get livePipeline() {
+      return livePipeline;
+    },
+    killSync() {
+      livePipeline.killSync();
+    },
     async start() {
       await loadSettings();
       await ensureScriptsSeeded();
@@ -1020,6 +1215,8 @@ export async function createAnnouncerService({ appRoot, dataRoot = appRoot, reso
       supertonic.init(modelDir).catch((err) => {
         console.warn("[ShalomCast] Supertonic init warning:", err.message);
       });
+
+      await livePipeline.startServer();
 
       try {
         server = await listenOnPort(requestedPort);
@@ -1032,9 +1229,10 @@ export async function createAnnouncerService({ appRoot, dataRoot = appRoot, reso
       }
       const addr = server.address();
       url = `http://${host}:${addr.port}`;
-      return { url, port: addr.port };
+      return { url, port: addr.port, listenerPort: livePipeline.listenerPort };
     },
     async stop() {
+      await livePipeline.stopAll();
       await supertonic.dispose();
       if (server) {
         const srv = server;

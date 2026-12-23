@@ -1,0 +1,1154 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#070709">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <title>ShalomCast Live</title>
+    <style>
+      :root {
+        --ink: #fafafa;
+        --ink-soft: rgba(250, 250, 250, 0.56);
+        --ink-dim: rgba(250, 250, 250, 0.36);
+        --line: rgba(255, 255, 255, 0.08);
+        --line-strong: rgba(255, 255, 255, 0.18);
+        --sub-size: clamp(22px, 5.2vw, 30px);
+        --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+      }
+
+      * { box-sizing: border-box; }
+
+      html, body {
+        margin: 0;
+        height: 100%;
+        background: #070709;
+        color: var(--ink);
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Apple SD Gothic Neo", "Noto Sans KR", "Segoe UI", system-ui, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        text-rendering: optimizeLegibility;
+        overscroll-behavior: none;
+        word-break: keep-all;
+      }
+
+      /* Atmospheric dark monochrome gradient backdrop inspired by PulipTTS */
+      .sky {
+        position: fixed;
+        inset: 0;
+        z-index: 0;
+        pointer-events: none;
+        background:
+          radial-gradient(ellipse 92% 58% at 50% 18%, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.018) 46%, transparent 74%),
+          radial-gradient(ellipse 75% 45% at 18% 72%, rgba(180, 184, 196, 0.045), transparent 68%),
+          radial-gradient(ellipse 70% 45% at 82% 82%, rgba(145, 148, 160, 0.04), transparent 70%),
+          linear-gradient(180deg, #070709 0%, #101014 48%, #18181f 100%);
+      }
+
+      .app {
+        position: relative;
+        z-index: 1;
+        display: flex;
+        flex-direction: column;
+        height: 100dvh;
+        max-width: 780px;
+        margin: 0 auto;
+        padding-top: env(safe-area-inset-top);
+        padding-bottom: env(safe-area-inset-bottom);
+      }
+
+      header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 16px;
+        padding: clamp(18px, 3svh, 28px) clamp(20px, 4vw, 32px) 10px;
+        background: transparent;
+        flex: none;
+      }
+
+      .brand {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        min-width: 0;
+      }
+
+      .brand-title {
+        font-size: 18px;
+        font-weight: 800;
+        letter-spacing: -0.03em;
+        line-height: 1.2;
+        color: var(--ink);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .status-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-top: 4px;
+        font-size: 12.5px;
+        font-weight: 500;
+        color: var(--ink-soft);
+        letter-spacing: -0.01em;
+      }
+
+      .dot {
+        width: 5.5px;
+        height: 5.5px;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.32);
+        flex: none;
+      }
+
+      .dot.live {
+        background: #ffffff;
+        box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.14);
+        animation: pulse 2.2s ease-in-out infinite;
+      }
+
+      .dot.paused {
+        background: rgba(255, 255, 255, 0.52);
+      }
+
+      @keyframes pulse {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.35; }
+      }
+
+      .controls {
+        display: flex;
+        align-items: baseline;
+        gap: 16px;
+        padding-top: 2px;
+        flex: none;
+      }
+
+      .chip-btn {
+        height: auto;
+        padding: 4px 2px;
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+        color: var(--ink-soft);
+        font-size: 13.5px;
+        font-weight: 500;
+        letter-spacing: -0.01em;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: color 180ms var(--ease), opacity 180ms var(--ease);
+      }
+
+      .chip-btn:hover {
+        color: var(--ink);
+      }
+
+      .chip-btn.active {
+        color: #ffffff;
+        font-weight: 700;
+        text-decoration: underline;
+        text-decoration-thickness: 1.5px;
+        text-underline-offset: 4px;
+      }
+
+      .banner {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 6px clamp(20px, 4vw, 32px) 10px;
+        font-size: 12.5px;
+        font-weight: 500;
+        flex: none;
+        text-align: center;
+        background: transparent;
+        color: rgba(255, 255, 255, 0.72);
+      }
+
+      .banner[hidden] { display: none; }
+
+      main {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 28px 26px 176px;
+        scroll-behavior: smooth;
+        scrollbar-width: none;
+        -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 34px, #000 100%);
+        mask-image: linear-gradient(to bottom, transparent 0%, #000 34px, #000 100%);
+      }
+
+      main::-webkit-scrollbar { display: none; }
+
+      .waiting {
+        height: 100%;
+        min-height: 360px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        gap: 14px;
+        padding: 24px;
+      }
+
+      .waiting[hidden] { display: none; }
+
+      .waiting h1 {
+        margin: 0;
+        font-size: clamp(24px, 6vw, 32px);
+        font-weight: 650;
+        color: var(--ink);
+        letter-spacing: -0.03em;
+        line-height: 1.25;
+      }
+
+      .waiting p {
+        margin: 0;
+        font-size: 14.5px;
+        line-height: 1.6;
+        max-width: 310px;
+        color: var(--ink-soft);
+        letter-spacing: -0.01em;
+      }
+
+      .feed {
+        display: flex;
+        flex-direction: column;
+        gap: 28px;
+        max-width: 680px;
+        margin: 0 auto;
+        padding-top: 8vh;
+      }
+
+      .utterance {
+        text-align: center;
+        padding: 6px 4px;
+        transition: opacity 420ms var(--ease), transform 420ms var(--ease);
+      }
+
+      .utterance.past {
+        opacity: 0.34;
+      }
+
+      .utterance.upcoming {
+        opacity: 0.22;
+      }
+
+      .utterance.latest {
+        opacity: 1;
+        padding: 18px 6px;
+      }
+
+      .utt-en {
+        margin: 0;
+        font-size: calc(var(--sub-size) * 0.86);
+        line-height: 1.46;
+        font-weight: 600;
+        letter-spacing: -0.025em;
+        color: var(--ink);
+        text-wrap: balance;
+        font-kerning: none;
+      }
+
+      .utterance.latest .utt-en {
+        font-size: var(--sub-size);
+      }
+
+      /* PulipTTS-style blur reveal entry + smooth progressive word lighting */
+      .utt-en span.w {
+        display: inline;
+        transition: opacity 220ms linear;
+      }
+
+      .utterance.enter .utt-en span.w {
+        animation: appear 520ms var(--ease) both;
+        animation-delay: calc(var(--n, 0) * 18ms);
+      }
+
+      .utterance.speaking .utt-en span.w {
+        opacity: 0.3;
+      }
+
+      .utterance.speaking .utt-en span.w.on {
+        opacity: 1;
+      }
+
+      @keyframes appear {
+        from {
+          opacity: 0;
+          filter: blur(5px);
+        }
+        to {
+          filter: blur(0);
+        }
+      }
+
+      .utt-ko {
+        margin: 10px auto 0;
+        max-width: 560px;
+        font-size: calc(var(--sub-size) * 0.54);
+        line-height: 1.5;
+        font-weight: 400;
+        letter-spacing: -0.012em;
+        color: var(--ink-soft);
+      }
+
+      .jump-btn {
+        position: fixed;
+        left: 50%;
+        bottom: calc(118px + env(safe-area-inset-bottom));
+        transform: translateX(-50%);
+        height: 32px;
+        padding: 0 14px;
+        border-radius: 999px;
+        border: 1px solid var(--line-strong);
+        background: rgba(18, 18, 22, 0.84);
+        backdrop-filter: blur(14px);
+        -webkit-backdrop-filter: blur(14px);
+        color: #fafafa;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        z-index: 10;
+      }
+
+      .jump-btn[hidden] { display: none; }
+
+      .dock {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 8;
+        padding: 28px 18px calc(18px + env(safe-area-inset-bottom));
+        background: linear-gradient(to top, rgba(12, 12, 16, 0.96) 52%, rgba(12, 12, 16, 0));
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        pointer-events: none;
+      }
+
+      .audio-btn {
+        pointer-events: auto;
+        width: min(100%, 380px);
+        height: 48px;
+        border: 1px solid #ffffff;
+        border-radius: 999px;
+        background: #ffffff;
+        color: #09090b;
+        font-size: 14.5px;
+        font-weight: 600;
+        letter-spacing: -0.015em;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 9px;
+        cursor: pointer;
+        transition: transform 110ms var(--ease), background 180ms var(--ease), border-color 180ms var(--ease), color 180ms var(--ease);
+      }
+
+      .audio-btn svg {
+        width: 17px;
+        height: 17px;
+        flex: none;
+      }
+
+      .audio-btn:active { transform: scale(0.98); }
+
+      .audio-btn.listening {
+        background: rgba(255, 255, 255, 0.08);
+        backdrop-filter: blur(18px);
+        -webkit-backdrop-filter: blur(18px);
+        color: #ffffff;
+        border: 1px solid rgba(255, 255, 255, 0.22);
+      }
+
+      .earphone-hint {
+        pointer-events: none;
+        font-size: 11.5px;
+        color: var(--ink-dim);
+        text-align: center;
+        letter-spacing: -0.005em;
+      }
+
+      .lock-toggle {
+        pointer-events: auto;
+        border: 0;
+        padding: 2px 8px;
+        background: transparent;
+        color: var(--ink-soft);
+        font-size: 11.5px;
+        text-decoration: underline;
+        text-underline-offset: 2px;
+        cursor: pointer;
+      }
+
+      .lock-toggle[hidden] { display: none; }
+
+      audio { position: absolute; width: 0; height: 0; opacity: 0; pointer-events: none; }
+
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after {
+          animation-duration: 0.01ms !important;
+          animation-delay: 0ms !important;
+          transition-duration: 0.01ms !important;
+          scroll-behavior: auto !important;
+        }
+        .utterance.speaking .utt-en span.w { opacity: 1 !important; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="sky" aria-hidden="true"></div>
+    <div class="app">
+      <header>
+        <div class="brand">
+          <div id="churchName" class="brand-title">ShalomCast Live</div>
+          <div class="status-row">
+            <span id="statusDot" class="dot"></span>
+            <span id="statusLabel">예배 대기 중…</span>
+          </div>
+        </div>
+        <div class="controls">
+          <button id="bilingualBtn" class="chip-btn" type="button">영</button>
+          <button id="fontDownBtn" class="chip-btn" type="button" aria-label="글자 작게">A-</button>
+          <button id="fontUpBtn" class="chip-btn" type="button" aria-label="글자 크게">A+</button>
+        </div>
+      </header>
+
+      <div id="pausedBanner" class="banner" hidden>
+        찬양·기도 시간으로 통역이 잠시 멈췄습니다. 곧 다시 시작됩니다.
+      </div>
+      <div id="reconnectBanner" class="banner" hidden>
+        실시간 통역에 다시 연결하는 중…
+      </div>
+
+      <main id="scrollArea">
+        <section id="waitingState" class="waiting">
+          <h1>예배 대기 중</h1>
+          <p>예배가 시작되면 실시간 영어 자막과 통역 음성이 자동으로 표시됩니다.</p>
+        </section>
+        <div id="feed" class="feed"></div>
+      </main>
+
+      <button id="jumpBtn" class="jump-btn" type="button" hidden>&#8595; 최신으로</button>
+
+      <div class="dock">
+        <button id="audioBtn" class="audio-btn" type="button">
+          <span id="audioIcon" aria-hidden="true"></span>
+          <span id="audioLabel">이어폰으로 듣기</span>
+        </button>
+        <div id="earphoneHint" class="earphone-hint">소리를 켜기 전에 이어폰을 착용해 주세요.</div>
+        <button id="lockScreenToggle" class="lock-toggle" type="button" hidden>화면을 끄고 들으시겠어요? 백그라운드 오디오로 전환</button>
+      </div>
+
+      <audio id="liveAudio" playsinline preload="none"></audio>
+      <audio id="iosUnlockAudio" playsinline loop preload="none"></audio>
+    </div>
+
+    <script>
+      (function () {
+        const ICON_HEADPHONES = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3z"/><path d="M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>';
+        const ICON_PAUSE = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1.2"/><rect x="14" y="5" width="4" height="14" rx="1.2"/></svg>';
+
+        const churchNameEl = document.getElementById("churchName");
+        const statusDot = document.getElementById("statusDot");
+        const statusLabel = document.getElementById("statusLabel");
+        const bilingualBtn = document.getElementById("bilingualBtn");
+        const fontDownBtn = document.getElementById("fontDownBtn");
+        const fontUpBtn = document.getElementById("fontUpBtn");
+        const pausedBanner = document.getElementById("pausedBanner");
+        const reconnectBanner = document.getElementById("reconnectBanner");
+        const waitingState = document.getElementById("waitingState");
+        const scrollArea = document.getElementById("scrollArea");
+        const feed = document.getElementById("feed");
+        const jumpBtn = document.getElementById("jumpBtn");
+        const audioBtn = document.getElementById("audioBtn");
+        const audioIcon = document.getElementById("audioIcon");
+        const audioLabel = document.getElementById("audioLabel");
+        const earphoneHint = document.getElementById("earphoneHint");
+        const lockScreenToggle = document.getElementById("lockScreenToggle");
+        const liveAudio = document.getElementById("liveAudio");
+        const iosUnlockAudio = document.getElementById("iosUnlockAudio");
+
+        // Tiny 1s silent PCM WAV data URI to keep iOS audio session in Media Playback mode
+        // so Web Audio instant sync plays loudly even with the hardware Silent Switch ON.
+        function makeSilentWavDataUri() {
+          const sampleRate = 8000;
+          const samples = sampleRate;
+          const buf = new ArrayBuffer(44 + samples * 2);
+          const v = new DataView(buf);
+          const writeStr = (off, s) => { for (let i = 0; i < s.length; i += 1) v.setUint8(off + i, s.charCodeAt(i)); };
+          writeStr(0, "RIFF");
+          v.setUint32(4, 36 + samples * 2, true);
+          writeStr(8, "WAVE");
+          writeStr(12, "fmt ");
+          v.setUint32(16, 16, true);
+          v.setUint16(20, 1, true);
+          v.setUint16(22, 1, true);
+          v.setUint32(24, sampleRate, true);
+          v.setUint32(28, sampleRate * 2, true);
+          v.setUint16(32, 2, true);
+          v.setUint16(34, 16, true);
+          writeStr(36, "data");
+          v.setUint32(40, samples * 2, true);
+          const bytes = new Uint8Array(buf);
+          let bin = "";
+          for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+          return "data:audio/wav;base64," + btoa(bin);
+        }
+        const SILENT_WAV_URI = makeSilentWavDataUri();
+
+        audioIcon.innerHTML = ICON_HEADPHONES;
+
+        const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+          (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+        const supportsHls = liveAudio.canPlayType("application/vnd.apple.mpegurl") !== "";
+
+        let subSize = Number(localStorage.getItem("sc_sub_size") || 26);
+        let showKorean = localStorage.getItem("sc_show_ko") === "1";
+        let mode = "idle";
+        let isListening = false;
+        let audioMode = "none"; // none | webaudio | mp3 | hls
+        let webAudioCtx = null;
+        let webAudioSrc = null;
+        let webAudioQueue = [];
+        let webAudioPlaying = false;
+        let activeSpokenSeq = 0;
+        let lastVoicedSeq = 0;
+        let lastVoicedReceivedAt = 0;
+        let highlightRaf = 0;
+        let hasHydratedFeed = false;
+        let sseHealthy = false;
+        let lastSseAt = 0;
+        let pollTimer = null;
+        let pollInFlight = false;
+        const spokenSeqs = new Set();
+        const triggeredAudioSeqs = new Set();
+        const hlsHighlightTimers = new Map();
+        const uttData = new Map();
+        let autoScroll = true;
+        let wakeLock = null;
+        let churchName = "ShalomCast Live";
+        const items = new Map();
+
+        function applyPrefs() {
+          subSize = Math.max(18, Math.min(40, subSize));
+          document.documentElement.style.setProperty("--sub-size", subSize + "px");
+          localStorage.setItem("sc_sub_size", String(subSize));
+          bilingualBtn.textContent = showKorean ? "한+영" : "영";
+          bilingualBtn.classList.toggle("active", showKorean);
+          localStorage.setItem("sc_show_ko", showKorean ? "1" : "0");
+          for (const el of feed.querySelectorAll(".utt-ko")) {
+            el.hidden = !showKorean;
+          }
+        }
+
+        function setMode(nextMode, nextName) {
+          if (nextName) {
+            churchName = nextName;
+            churchNameEl.textContent = churchName;
+            document.title = churchName;
+          }
+          mode = nextMode || "idle";
+          statusDot.className = "dot " + (mode === "live" ? "live" : mode === "paused" ? "paused" : "");
+          if (mode === "live") statusLabel.textContent = "실시간 영어 통역 중";
+          else if (mode === "paused") statusLabel.textContent = "찬양 · 기도 중 잠시 멈춤";
+          else statusLabel.textContent = "예배 대기 중…";
+          pausedBanner.hidden = mode !== "paused";
+          updateWaitingVisibility();
+        }
+
+        function updateWaitingVisibility() {
+          waitingState.hidden = items.size > 0;
+        }
+
+        function stopHighlightTicker() {
+          if (highlightRaf) {
+            cancelAnimationFrame(highlightRaf);
+            highlightRaf = 0;
+          }
+        }
+
+        function clearHlsHighlightTimers() {
+          for (const timer of hlsHighlightTimers.values()) {
+            clearTimeout(timer);
+          }
+          hlsHighlightTimers.clear();
+        }
+
+        function buildWordSpans(enEl, text) {
+          enEl.replaceChildren();
+          const parts = String(text || "").split(/(\s+)/);
+          const wordSpans = [];
+          const weights = [];
+          let totalWeight = 0;
+          let idx = 0;
+          for (const part of parts) {
+            if (!part) continue;
+            if (/^\s+$/.test(part)) {
+              enEl.appendChild(document.createTextNode(part));
+              continue;
+            }
+            const span = document.createElement("span");
+            span.className = "w";
+            span.textContent = part;
+            span.style.setProperty("--n", String(Math.min(idx, 28)));
+            enEl.appendChild(span);
+            wordSpans.push(span);
+            // Weight each word slightly by visible length + punctuation pause
+            const pauseBonus = /[,.?!;:]$/.test(part) ? 2.4 : 0;
+            const w = Math.max(1, part.length) + pauseBonus;
+            weights.push(w);
+            totalWeight += w;
+            idx += 1;
+          }
+          return { wordSpans, weights, totalWeight: Math.max(1, totalWeight) };
+        }
+
+        function startWordHighlight(seq, getProgressFn) {
+          stopHighlightTicker();
+          const node = items.get(seq);
+          const meta = uttData.get(seq);
+          if (!node || !meta || !meta.wordSpans.length) return;
+          node.classList.add("speaking");
+          for (const sp of meta.wordSpans) sp.classList.remove("on");
+
+          const tick = () => {
+            if (activeSpokenSeq !== seq || !isListening) return;
+            const p = Math.max(0, Math.min(1, getProgressFn()));
+            const budget = p * meta.totalWeight;
+            let acc = 0;
+            for (let i = 0; i < meta.wordSpans.length; i += 1) {
+              const lit = acc <= budget || (i === 0 && p >= 0);
+              meta.wordSpans[i].classList.toggle("on", lit);
+              acc += meta.weights[i];
+            }
+            if (p < 1) {
+              highlightRaf = requestAnimationFrame(tick);
+            } else {
+              highlightRaf = 0;
+            }
+          };
+          highlightRaf = requestAnimationFrame(tick);
+        }
+
+        function setHighlightedSeq(seq, isSpeakingNow) {
+          activeSpokenSeq = seq || 0;
+          for (const [itemSeq, node] of items.entries()) {
+            const isTarget = itemSeq === seq;
+            node.classList.toggle("latest", isTarget);
+            node.classList.toggle("past", itemSeq < seq);
+            node.classList.toggle("upcoming", isListening && seq > 0 && itemSeq > seq && !spokenSeqs.has(itemSeq));
+            if (!isTarget || !isSpeakingNow) {
+              node.classList.remove("speaking");
+              const meta = uttData.get(itemSeq);
+              if (meta) {
+                for (const sp of meta.wordSpans) sp.classList.remove("on");
+              }
+            }
+          }
+          const targetNode = items.get(seq);
+          if (targetNode && autoScroll) {
+            targetNode.scrollIntoView({ block: "center", behavior: "smooth" });
+          } else if (targetNode && !autoScroll) {
+            jumpBtn.hidden = false;
+          }
+        }
+
+        function renderUtterance(utt, isInitialLoad) {
+          if (!utt || !utt.en) return;
+          let node = items.get(utt.seq);
+          let meta = uttData.get(utt.seq);
+          if (!node) {
+            node = document.createElement("article");
+            node.className = "utterance" + (isInitialLoad ? "" : " enter");
+            node.dataset.seq = String(utt.seq);
+
+            const enEl = document.createElement("p");
+            enEl.className = "utt-en";
+            const koEl = document.createElement("p");
+            koEl.className = "utt-ko";
+            koEl.hidden = !showKorean;
+
+            node.appendChild(enEl);
+            node.appendChild(koEl);
+            feed.appendChild(node);
+            items.set(utt.seq, node);
+
+            const built = buildWordSpans(enEl, utt.en);
+            meta = { ...built, text: utt.en, audioDurationMs: utt.audioDurationMs || 0, renderedStatus: utt.status || "" };
+            uttData.set(utt.seq, meta);
+
+            while (items.size > 60) {
+              const firstKey = items.keys().next().value;
+              const firstNode = items.get(firstKey);
+              if (firstNode) firstNode.remove();
+              items.delete(firstKey);
+              uttData.delete(firstKey);
+            }
+          } else {
+            if (meta.text !== utt.en) {
+              const built = buildWordSpans(node.querySelector(".utt-en"), utt.en);
+              meta = { ...built, text: utt.en, audioDurationMs: utt.audioDurationMs || meta.audioDurationMs, renderedStatus: utt.status || meta.renderedStatus };
+              uttData.set(utt.seq, meta);
+            } else if (utt.audioDurationMs) {
+              meta.audioDurationMs = utt.audioDurationMs;
+            }
+            if (utt.status) meta.renderedStatus = utt.status;
+          }
+
+          const koNode = node.querySelector(".utt-ko");
+          koNode.textContent = utt.ko || "";
+          koNode.hidden = !showKorean || !utt.ko;
+
+          if (utt.status === "voiced" && utt.seq) {
+            if (utt.seq > lastVoicedSeq) {
+              lastVoicedSeq = utt.seq;
+              lastVoicedReceivedAt = Date.now();
+            }
+            if (!isInitialLoad && isListening && !triggeredAudioSeqs.has(utt.seq)) {
+              triggeredAudioSeqs.add(utt.seq);
+              if (audioMode === "webaudio") {
+                enqueueWebAudio(utt.seq);
+              } else if (audioMode === "hls" || audioMode === "mp3") {
+                scheduleStreamHighlight(utt.seq, utt.hlsDelayMs || 0, utt.audioDurationMs || 3500);
+              }
+            }
+          }
+
+          if (!isListening || activeSpokenSeq === 0) {
+            setHighlightedSeq(utt.seq, false);
+          } else if (activeSpokenSeq > 0 && utt.seq > activeSpokenSeq && !spokenSeqs.has(utt.seq)) {
+            node.classList.add("upcoming");
+          }
+          updateWaitingVisibility();
+        }
+
+        function scheduleStreamHighlight(seq, serverDelayMs, durationMs) {
+          if (hlsHighlightTimers.has(seq)) return;
+          const offsetMs = audioMode === "hls" ? 4200 : 650;
+          const delayMs = Math.max(0, Number(serverDelayMs || 0) + offsetMs);
+          const timer = setTimeout(() => {
+            hlsHighlightTimers.delete(seq);
+            if (!isListening || (audioMode !== "hls" && audioMode !== "mp3")) return;
+            setHighlightedSeq(seq, true);
+            const t0 = performance.now();
+            const dur = Math.max(800, Number(durationMs || 3500));
+            startWordHighlight(seq, () => (performance.now() - t0) / dur);
+            spokenSeqs.add(seq);
+          }, delayMs);
+          hlsHighlightTimers.set(seq, timer);
+        }
+
+        scrollArea.addEventListener("scroll", () => {
+          const dist = scrollArea.scrollHeight - scrollArea.scrollTop - scrollArea.clientHeight;
+          autoScroll = dist < 100;
+          if (autoScroll) jumpBtn.hidden = true;
+        }, { passive: true });
+
+        jumpBtn.addEventListener("click", () => {
+          autoScroll = true;
+          jumpBtn.hidden = true;
+          const target = activeSpokenSeq ? items.get(activeSpokenSeq) : feed.lastElementChild;
+          if (target) target.scrollIntoView({ block: "center", behavior: "smooth" });
+          else scrollArea.scrollTop = scrollArea.scrollHeight;
+        });
+
+        fontDownBtn.addEventListener("click", () => { subSize -= 2; applyPrefs(); });
+        fontUpBtn.addEventListener("click", () => { subSize += 2; applyPrefs(); });
+        bilingualBtn.addEventListener("click", () => { showKorean = !showKorean; applyPrefs(); });
+
+        function configureMediaSession() {
+          if (!("mediaSession" in navigator)) return;
+          try {
+            navigator.mediaSession.metadata = new MediaMetadata({
+              title: "실시간 영어 통역",
+              artist: churchName,
+              artwork: [{ src: "/icon.png", sizes: "512x512", type: "image/png" }],
+            });
+            navigator.mediaSession.setActionHandler("play", () => startAudio(isIOS && supportsHls ? "hls" : "sync"));
+            navigator.mediaSession.setActionHandler("pause", () => stopAudio());
+          } catch {}
+        }
+
+        async function requestWakeLock() {
+          try {
+            if ("wakeLock" in navigator && !wakeLock) {
+              wakeLock = await navigator.wakeLock.request("screen");
+              wakeLock.addEventListener("release", () => { wakeLock = null; });
+            }
+          } catch {}
+        }
+
+        function playConnectPingOn(ctx) {
+          try {
+            if (!ctx) return;
+            const now = ctx.currentTime;
+            [523.25, 659.25].forEach((freq, idx) => {
+              const osc = ctx.createOscillator();
+              const gain = ctx.createGain();
+              osc.type = "sine";
+              osc.frequency.value = freq;
+              const start = now + idx * 0.09;
+              gain.gain.setValueAtTime(0.0001, start);
+              gain.gain.exponentialRampToValueAtTime(0.07, start + 0.02);
+              gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.22);
+              osc.connect(gain);
+              gain.connect(ctx.destination);
+              osc.start(start);
+              osc.stop(start + 0.24);
+            });
+          } catch {}
+        }
+
+        function enqueueWebAudio(seq) {
+          if (!seq || webAudioQueue.includes(seq)) return;
+          while (webAudioQueue.length >= 2) {
+            webAudioQueue.shift();
+          }
+          webAudioQueue.push(seq);
+          drainWebAudioQueue();
+        }
+
+        async function fetchClipBuffer(seq) {
+          let res = await fetch("/audio/" + seq + ".mp3");
+          if (!res.ok) res = await fetch("/audio/" + seq + ".wav");
+          if (!res.ok) return null;
+          return res.arrayBuffer();
+        }
+
+        async function playClipElementFallback(seq) {
+          try {
+            liveAudio.muted = false;
+            liveAudio.volume = 1.0;
+            liveAudio.src = "/audio/" + seq + ".mp3";
+            await liveAudio.play();
+            setHighlightedSeq(seq, true);
+            const t0 = performance.now();
+            const meta = uttData.get(seq);
+            const dur = Math.max(800, Number(meta?.audioDurationMs || 3500));
+            startWordHighlight(seq, () => (performance.now() - t0) / dur);
+            earphoneHint.textContent = "자막과 동기화되어 재생 중";
+            await new Promise((resolve) => {
+              const done = () => {
+                liveAudio.removeEventListener("ended", done);
+                liveAudio.removeEventListener("error", done);
+                resolve();
+              };
+              liveAudio.addEventListener("ended", done);
+              liveAudio.addEventListener("error", done);
+            });
+            stopHighlightTicker();
+            if (meta) {
+              for (const sp of meta.wordSpans) sp.classList.add("on");
+            }
+            spokenSeqs.add(seq);
+          } catch {}
+        }
+
+        async function drainWebAudioQueue() {
+          if (webAudioPlaying) return;
+          webAudioPlaying = true;
+          try {
+            while (webAudioQueue.length > 0 && isListening && audioMode === "webaudio") {
+              const seq = webAudioQueue.shift();
+              try {
+                if (!webAudioCtx || webAudioCtx.state === "closed") {
+                  const Ctx = window.AudioContext || window.webkitAudioContext;
+                  webAudioCtx = new Ctx();
+                }
+                if (webAudioCtx.state !== "running") await webAudioCtx.resume();
+                const ab = await fetchClipBuffer(seq);
+                if (!ab || !isListening || audioMode !== "webaudio") continue;
+                const decoded = await webAudioCtx.decodeAudioData(ab);
+                if (!isListening || audioMode !== "webaudio") continue;
+                const src = webAudioCtx.createBufferSource();
+                src.buffer = decoded;
+                src.connect(webAudioCtx.destination);
+                webAudioSrc = src;
+
+                const startTime = webAudioCtx.currentTime;
+                const dur = Math.max(0.25, decoded.duration);
+                setHighlightedSeq(seq, true);
+                startWordHighlight(seq, () => {
+                  const latency = webAudioCtx.outputLatency || 0;
+                  return ((webAudioCtx.currentTime - latency) - startTime) / dur + 0.03;
+                });
+                earphoneHint.textContent = "자막과 동기화되어 재생 중";
+
+                await new Promise((resolve) => {
+                  src.onended = resolve;
+                  src.start(0);
+                });
+                stopHighlightTicker();
+                const meta = uttData.get(seq);
+                if (meta) {
+                  for (const sp of meta.wordSpans) sp.classList.add("on");
+                }
+                spokenSeqs.add(seq);
+              } catch {
+                if (isListening && audioMode === "webaudio") {
+                  await playClipElementFallback(seq);
+                }
+              }
+            }
+          } finally {
+            webAudioPlaying = false;
+            webAudioSrc = null;
+            stopHighlightTicker();
+          }
+        }
+
+        function updateLockScreenToggle() {
+          if (isIOS && supportsHls && isListening) {
+            lockScreenToggle.hidden = false;
+            lockScreenToggle.textContent = audioMode === "hls"
+              ? "자막 동기화 오디오로 돌아가기"
+              : "화면을 끄고 들으시겠어요? 백그라운드 오디오로 전환";
+          } else {
+            lockScreenToggle.hidden = true;
+          }
+        }
+
+        function setListeningUi(hintText) {
+          isListening = true;
+          audioBtn.classList.add("listening");
+          audioIcon.innerHTML = ICON_PAUSE;
+          audioLabel.textContent = "듣는 중 · 탭하여 끄기";
+          earphoneHint.textContent = hintText;
+          updateLockScreenToggle();
+          requestWakeLock();
+        }
+
+        async function startStreamFallback(preferredMode) {
+          const candidates = preferredMode === "hls" && supportsHls
+            ? [{ url: "/live.m3u8", mode: "hls", hint: "화면이 꺼져도 계속 재생됩니다." },
+               { url: "/live.mp3", mode: "mp3", hint: "실시간 오디오 재생 중" }]
+            : [{ url: "/live.mp3", mode: "mp3", hint: "실시간 오디오 재생 중" }];
+          for (const c of candidates) {
+            liveAudio.muted = false;
+            liveAudio.volume = 1.0;
+            liveAudio.src = c.url + "?t=" + Date.now();
+            try {
+              await liveAudio.play();
+              audioMode = c.mode;
+              setListeningUi(c.hint);
+              return true;
+            } catch {
+              liveAudio.removeAttribute("src");
+            }
+          }
+          return false;
+        }
+
+        async function startAudio(requestedMode) {
+          stopAudioStateOnly();
+          try {
+            if (navigator.audioSession && "type" in navigator.audioSession) {
+              navigator.audioSession.type = "playback";
+            }
+          } catch {}
+          configureMediaSession();
+          earphoneHint.textContent = "연결 중…";
+
+          if (requestedMode === "hls" && supportsHls) {
+            const ok = await startStreamFallback("hls");
+            if (ok) return;
+          }
+
+          try {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            if (!Ctx) throw new Error("Audio unavailable");
+            if (!webAudioCtx || webAudioCtx.state === "closed") webAudioCtx = new Ctx();
+            if (webAudioCtx.state !== "running") await webAudioCtx.resume();
+            // Switch iOS hardware audio session onto Media Playback channel (ignores Silent Switch)
+            if (iosUnlockAudio) {
+              iosUnlockAudio.src = SILENT_WAV_URI;
+              iosUnlockAudio.volume = 0.01;
+              iosUnlockAudio.play().catch(() => {});
+            }
+            playConnectPingOn(webAudioCtx);
+            audioMode = "webaudio";
+            const freshClip = lastVoicedSeq > 0 && (Date.now() - lastVoicedReceivedAt) < 6000;
+            setListeningUi(freshClip ? "자막과 동기화되어 재생 중" : "듣는 중 · 다음 문장을 기다리는 중…");
+            if (freshClip) {
+              triggeredAudioSeqs.add(lastVoicedSeq);
+              enqueueWebAudio(lastVoicedSeq);
+            }
+            return;
+          } catch {}
+
+          const ok = await startStreamFallback(supportsHls && isIOS ? "hls" : "mp3");
+          if (!ok) {
+            earphoneHint.textContent = "오디오를 시작할 수 없습니다. 다시 탭해 주세요.";
+          }
+        }
+
+        liveAudio.addEventListener("waiting", () => {
+          if (isListening && audioMode !== "webaudio") earphoneHint.textContent = "오디오 연결 중…";
+        });
+        liveAudio.addEventListener("playing", () => {
+          if (!isListening || audioMode === "webaudio") return;
+          earphoneHint.textContent = audioMode === "hls"
+            ? "화면이 꺼져도 계속 재생됩니다."
+            : "실시간 오디오 재생 중";
+        });
+        liveAudio.addEventListener("error", () => {
+          if (isListening && audioMode !== "webaudio") startAudio("sync");
+        });
+
+        function stopAudioStateOnly() {
+          stopHighlightTicker();
+          clearHlsHighlightTimers();
+          webAudioQueue = [];
+          if (webAudioSrc) {
+            try { webAudioSrc.stop(); } catch {}
+            webAudioSrc = null;
+          }
+          if (iosUnlockAudio) {
+            try {
+              iosUnlockAudio.pause();
+              iosUnlockAudio.removeAttribute("src");
+            } catch {}
+          }
+          liveAudio.pause();
+          liveAudio.removeAttribute("src");
+          liveAudio.load();
+        }
+
+        function stopAudio() {
+          isListening = false;
+          audioMode = "none";
+          stopAudioStateOnly();
+          audioBtn.classList.remove("listening");
+          audioIcon.innerHTML = ICON_HEADPHONES;
+          audioLabel.textContent = "이어폰으로 듣기";
+          earphoneHint.textContent = "소리를 켜기 전에 이어폰을 착용해 주세요.";
+          lockScreenToggle.hidden = true;
+          if (wakeLock) {
+            wakeLock.release().catch(() => {});
+            wakeLock = null;
+          }
+          const latestKey = items.size > 0 ? Array.from(items.keys()).pop() : 0;
+          if (latestKey) setHighlightedSeq(latestKey, false);
+        }
+
+        audioBtn.addEventListener("click", () => {
+          if (isListening) stopAudio();
+          else startAudio("sync");
+        });
+
+        lockScreenToggle.addEventListener("click", () => {
+          if (!isListening) return;
+          if (audioMode === "hls") startAudio("sync");
+          else startAudio("hls");
+        });
+
+        async function pollFeed() {
+          if (pollInFlight) return;
+          pollInFlight = true;
+          try {
+            const res = await fetch("/feed?t=" + Date.now(), { cache: "no-store" });
+            if (!res.ok) return;
+            const data = await res.json();
+            reconnectBanner.hidden = true;
+            setMode(data.mode, data.churchName);
+            if (Array.isArray(data.utterances)) {
+              const initial = !hasHydratedFeed;
+              hasHydratedFeed = true;
+              for (const u of data.utterances) renderUtterance(u, initial);
+            } else {
+              hasHydratedFeed = true;
+            }
+          } catch {
+            if (!sseHealthy) reconnectBanner.hidden = false;
+          } finally {
+            pollInFlight = false;
+          }
+        }
+
+        function scheduleNextPoll() {
+          clearTimeout(pollTimer);
+          const staleSse = !sseHealthy || (Date.now() - lastSseAt) > 3500;
+          const delay = document.visibilityState === "visible"
+            ? (staleSse ? 1200 : 4000)
+            : 4000;
+          pollTimer = setTimeout(async () => {
+            await pollFeed();
+            scheduleNextPoll();
+          }, delay);
+        }
+
+        function connectEvents() {
+          const es = new EventSource("/events");
+          es.onopen = () => {
+            sseHealthy = true;
+            lastSseAt = Date.now();
+            reconnectBanner.hidden = true;
+          };
+          es.onerror = () => {
+            sseHealthy = false;
+          };
+          es.addEventListener("init", (ev) => {
+            sseHealthy = true;
+            lastSseAt = Date.now();
+            reconnectBanner.hidden = true;
+            const data = JSON.parse(ev.data || "{}");
+            setMode(data.mode, data.churchName);
+            if (Array.isArray(data.utterances)) {
+              const initial = !hasHydratedFeed;
+              hasHydratedFeed = true;
+              for (const u of data.utterances) renderUtterance(u, initial);
+            }
+          });
+          es.addEventListener("state", (ev) => {
+            sseHealthy = true;
+            lastSseAt = Date.now();
+            const data = JSON.parse(ev.data || "{}");
+            setMode(data.mode, data.churchName);
+          });
+          es.addEventListener("utterance", (ev) => {
+            sseHealthy = true;
+            lastSseAt = Date.now();
+            reconnectBanner.hidden = true;
+            const utt = JSON.parse(ev.data || "{}");
+            renderUtterance(utt, false);
+          });
+          es.addEventListener("clear", () => {
+            sseHealthy = true;
+            lastSseAt = Date.now();
+            stopHighlightTicker();
+            clearHlsHighlightTimers();
+            webAudioQueue = [];
+            activeSpokenSeq = 0;
+            lastVoicedSeq = 0;
+            spokenSeqs.clear();
+            triggeredAudioSeqs.clear();
+            feed.replaceChildren();
+            items.clear();
+            uttData.clear();
+            updateWaitingVisibility();
+          });
+        }
+
+        document.addEventListener("visibilitychange", () => {
+          if (document.visibilityState === "visible") {
+            if (isListening) requestWakeLock();
+            pollFeed();
+            scheduleNextPoll();
+          }
+        });
+
+        applyPrefs();
+        pollFeed().finally(scheduleNextPoll);
+        connectEvents();
+      })();
+    </script>
+  </body>
+</html>
