@@ -16,9 +16,9 @@ jobs:
       matrix:
         include:
           - os: macos-latest
-            build_cmd: CSC_IDENTITY_AUTO_DISCOVERY=false npm run build:mac
+            build_cmd: CSC_IDENTITY_AUTO_DISCOVERY=false npm run build:mac -- --publish never
           - os: windows-latest
-            build_cmd: npm run build:win
+            build_cmd: npm run build:win -- --publish never
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
