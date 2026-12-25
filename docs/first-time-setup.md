@@ -14,8 +14,13 @@
 1. Mac 종류에 맞는 설치 파일을 내려받습니다.
    - **Apple Silicon (M1–M4)**: `ShalomCast-1.2.0-mac-arm64.dmg`
    - **Intel Mac (x64)**: `ShalomCast-1.2.0-mac-x64.dmg`
-2. `.dmg`를 열고 `ShalomCast`를 `Applications`(응용 프로그램) 폴더로 드래그합니다.
-3. 첫 실행 시 미서명 앱 경고가 뜨면 `Applications`에서 **우클릭 → 열기 → 열기**로 실행합니다. 그래도 열리지 않으면 **시스템 설정 → 개인정보 보호 및 보안**에서 **확인 없이 열기**를 누릅니다.
+2. `.dmg`를 열고 `ShalomCast`를 `Applications`(응용 프로그램) 폴더로 드래그합니다. *(`.dmg` 안에서 바로 실행하지 마세요.)*
+3. 첫 실행 시 **`"ShalomCast" Not Opened`** (확인되지 않은 개발자) 창이 뜨면 **Move to Trash** 대신 **Done(완료)**을 누른 뒤, 아래 둘 중 하나로 1회만 허용합니다.
+   - **설정에서 허용**: **시스템 설정(System Settings) → 개인정보 보호 및 보안(Privacy & Security)** 아래쪽에서 **확인 없이 열기(Open Anyway)** 클릭 → Mac 비밀번호 입력
+   - **터미널 한 줄 (가장 빠름)**:
+     ```sh
+     xattr -dr com.apple.quarantine /Applications/ShalomCast.app && open /Applications/ShalomCast.app
+     ```
 4. 실시간 통역에서 마이크/믹서 입력을 쓰려면 권한 요청 창에서 **허용**을 선택합니다.
 
 #### Windows (`.exe`)
@@ -68,7 +73,10 @@
 
 Download installers from **[GitHub Releases](https://github.com/eisenjimmy/ShalomCast/releases)**.
 
-- **macOS (`.dmg`)**: Download `ShalomCast-1.2.0-mac-arm64.dmg` (Apple Silicon M1–M4) or `ShalomCast-1.2.0-mac-x64.dmg` (Intel Mac), and drag `ShalomCast` to `Applications`. On first launch, right-click `ShalomCast` and choose **Open → Open** (or **System Settings → Privacy & Security → Open Anyway**). Allow microphone access when prompted for Live Translation.
+- **macOS (`.dmg`)**: Download `ShalomCast-1.2.0-mac-arm64.dmg` (Apple Silicon M1–M4) or `ShalomCast-1.2.0-mac-x64.dmg` (Intel Mac), and drag `ShalomCast` to **Applications** (do not launch from inside the `.dmg`). If macOS shows **`"ShalomCast" Not Opened`**, click **Done** (not *Move to Trash*), then allow it once via **System Settings → Privacy & Security → Open Anyway**, or run:
+  ```sh
+  xattr -dr com.apple.quarantine /Applications/ShalomCast.app && open /Applications/ShalomCast.app
+  ```
 - **Windows (`.exe`)**: Download `ShalomCast-1.2.0-win-x64.exe` and run it. If SmartScreen shows a warning, click **More info → Run anyway**.
 
 ### 2. Announcements Setup

@@ -71,7 +71,15 @@
 | **macOS (Apple Silicon, M1–M4)** | `ShalomCast-1.2.0-mac-arm64.dmg` |
 | **macOS (Intel, x64)** | `ShalomCast-1.2.0-mac-x64.dmg` |
 
-- **macOS**: `.dmg`를 열어 `Applications`로 옮긴 뒤 첫 실행 시 **우클릭 → 열기 → 열기**를 누르세요. (차단되면 **시스템 설정 → 개인정보 보호 및 보안 → 확인 없이 열기**)
+- **macOS (첫 실행 안내)**:
+  1. `.dmg`를 열고 `ShalomCast`를 **`Applications`(응용 프로그램)** 폴더로 드래그합니다. *(`.dmg` 안에서 바로 실행하지 마세요.)*
+  2. 처음 실행 시 **`"ShalomCast" Not Opened`** (확인되지 않은 개발자) 창이 뜨면 **Move to Trash** 대신 **Done(완료)**을 누릅니다.
+  3. 아래 둘 중 편한 방법으로 **1회만** 허용하면 다음부터 바로 열립니다.
+     - **설정에서 허용**: **시스템 설정(System Settings) → 개인정보 보호 및 보안(Privacy & Security)** 아래쪽에서 **확인 없이 열기(Open Anyway)** 클릭 → Mac 비밀번호 입력
+     - **터미널 한 줄 (가장 빠름)**:
+       ```sh
+       xattr -dr com.apple.quarantine /Applications/ShalomCast.app && open /Applications/ShalomCast.app
+       ```
 - **Windows**: `.exe`를 실행하고 SmartScreen 경고가 뜨면 **추가 정보 → 실행**을 누르세요.
 - **실시간 통역(선택)**: 앱 하단 **설정 → 실시간 통역**에서 음성 인식 팩과 번역 방식을 1회 설정하면 됩니다. 자세한 순서는 **[방송실 설정 가이드](docs/first-time-setup.md)**를 참고하세요.
 

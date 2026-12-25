@@ -71,7 +71,15 @@ Download installers from **[GitHub Releases (v1.2.0)](https://github.com/eisenji
 | **macOS (Apple Silicon, M1–M4)** | `ShalomCast-1.2.0-mac-arm64.dmg` |
 | **macOS (Intel, x64)** | `ShalomCast-1.2.0-mac-x64.dmg` |
 
-- **macOS**: Open the `.dmg`, drag `ShalomCast` to `Applications`, then right-click → **Open → Open** on first launch (or allow it in **System Settings → Privacy & Security**).
+- **macOS (first launch)**:
+  1. Open the `.dmg` and drag `ShalomCast` into **Applications**. *(Do not launch directly from inside the `.dmg`.)*
+  2. If macOS shows **`"ShalomCast" Not Opened`**, click **Done** (not *Move to Trash*).
+  3. Allow it **once** using either method below (it will open normally afterward):
+     - **System Settings**: Open **System Settings → Privacy & Security**, scroll down, click **Open Anyway**, and confirm with your password.
+     - **Terminal (fastest)**:
+       ```sh
+       xattr -dr com.apple.quarantine /Applications/ShalomCast.app && open /Applications/ShalomCast.app
+       ```
 - **Windows**: Run the `.exe`. If SmartScreen appears, click **More info → Run anyway**.
 - **Live Translation (optional)**: Configure the speech pack and translation engine once under **Settings → Live Translation**. See the **[Booth Setup Guide](docs/first-time-setup.md)** for full instructions.
 
