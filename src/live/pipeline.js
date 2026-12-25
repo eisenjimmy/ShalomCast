@@ -1,3 +1,4 @@
+import { LocalWhisperManager } from "./local-whisper-manager.js";
 import os from "node:os";
 import QRCode from "qrcode";
 import { HlsBroadcaster, encodeWavToMp3Buffer } from "./hls-broadcaster.js";
@@ -11,6 +12,9 @@ import {
   downloadLlamaServer,
   downloadLocalTranslatorModel,
   downloadSttPack,
+  downloadWhisperPack,
+  whisperStatus,
+  getWhisperModelPath,
   findLlamaServerBinary,
   getLocalTranslatorModelPath,
   isLocalTranslatorReady,
@@ -45,16 +49,28 @@ export function createLivePipeline({ appRoot, dataRoot, getSettings, getSecret, 
   const hlsBroadcaster = new HlsBroadcaster();
   const translator = new OpenAiCompatTranslator();
   const tunnel = new TunnelManager({ dataRoot, targetPort: listenerPort });
+  const whisper = new LocalWhisperManager({ dataRoot });
   const localLlama = new LocalLlamaManager({ dataRoot });
   const recommendedTier = os.totalmem() >= 28 * 1024 ** 3 ? "12b" : "4b";
 
   let mode = "idle"; // idle | live | paused
-  let nextSeq = 1;
+  // Clip URLs are immutable in HTTP caches. Do not reuse them on app restart.
+  let nextSeq = Date.now();
+  let firstAudioSeq = nextSeq;
+  let modeRevision = 0;
   let utterances = []; // ring buffer of immutable Utterance records
   let boothClients = new Set();
-  let boothAudioCache = new Map(); // seq -> wavBuffer (keep last 8)
+  const boothAudioCache = new Map(); // seq -> WAV and MP3 (keep last 12)
   let ttsQueue = [];
   let ttsBusy = false;
+  let session = new AbortController();
+  let pendingSpeech = [];
+  let draining = false;
+  let clearing = false;
+  let whisperDownloadJob = null;
+  let transition = Promise.resolve();
+  let demoId = 0;
+
   let droppedCount = 0;
   let sttDownloadJob = null;
   let cfDownloadJob = null;
@@ -65,15 +81,65 @@ export function createLivePipeline({ appRoot, dataRoot, getSettings, getSecret, 
   let demoTimer = null;
   let demoIdx = 0;
 
+  function cancelPendingAudio() {
+    firstAudioSeq = nextSeq;
+    boothAudioCache.clear();
+    session.abort();
+    session = new AbortController();
+    pendingSpeech = [];
+    ttsQueue = [];
+    hlsBroadcaster.clearQueue();
+  }
+
+  // Serialize worker startup, reset and teardown. Never hold this lock for demo synthesis.
+  function changeMode(action) {
+    const result = transition.then(action);
+    transition = result.catch(() => {});
+    return result;
+  }
+
+  // One ordered, bounded queue for both recognition paths. Prefer recent speech on overload.
+  function receiveSpeech(ev) {
+    if (mode !== "live" || demoRunning || clearing) return;
+    if (pendingSpeech.length >= 4) {
+      pendingSpeech.shift();
+      droppedCount++;
+    }
+    pendingSpeech.push(ev);
+    drainSpeech();
+  }
+
+  async function drainSpeech() {
+    if (draining) return;
+    draining = true;
+    try {
+      while (pendingSpeech.length) {
+        const ev = pendingSpeech.shift();
+        const { signal } = session;
+        metrics.queueMs = Math.max(0, Date.now() - (ev.endedAtMs || Date.now()));
+        try {
+          if (ev.pcm) {
+            const result = await whisper.transcribeFloat32(ev.pcm, signal);
+            if (signal.aborted || !result) continue;
+            Object.assign(ev, result);
+          }
+          await handleKoreanTranscript(ev, signal);
+        } catch (err) {
+          if (signal.aborted) continue;
+          lastError = err.message;
+          broadcastBooth("status", getStatusPayloadSync());
+        }
+      }
+    } finally {
+      draining = false;
+    }
+  }
+
   const sttClient = new SttWorkerClient({
-    onTranscript: (ev) => {
-      if (mode !== "live") return;
-      handleKoreanTranscript(ev).catch((err) => {
-        lastError = err.message;
-        broadcastBooth("status", getStatusPayloadSync());
-      });
-    },
+    onTranscript: receiveSpeech,
+    onSpeechSegment: receiveSpeech,
     onVad: (ev) => {
+      if (mode !== "live" || demoRunning) return;
       metrics.vadActive = Boolean(ev.active);
       metrics.vadProb = Number(ev.prob || 0);
       broadcastBooth("vad", { active: metrics.vadActive, prob: metrics.vadProb });
@@ -93,6 +159,7 @@ export function createLivePipeline({ appRoot, dataRoot, getSettings, getSecret, 
     getAudioMp3: (seq) => boothAudioCache.get(Number(seq))?.mp3Buffer || null,
     getSnapshot: () => ({
       mode,
+      firstAudioSeq,
       churchName: getSettings().liveChurchName || "ShalomCast Live",
       utterances,
     }),
@@ -137,11 +204,14 @@ export function createLivePipeline({ appRoot, dataRoot, getSettings, getSecret, 
 
   function getStatusPayloadSync() {
     const settings = getSettings();
+    const whisperInfo = whisperStatus(dataRoot);
+    const moonshineReady = isSttPackReadySync(dataRoot);
     const activePort = listenerServer.port || listenerPort;
     const localUrl = `http://127.0.0.1:${activePort}`;
     const lanUrl = `http://${detectLanIp()}:${activePort}`;
     return {
       mode,
+      modeRevision,
       churchName: settings.liveChurchName || "ShalomCast Live",
       localUrl,
       listenerUrl: lanUrl,
@@ -156,7 +226,15 @@ export function createLivePipeline({ appRoot, dataRoot, getSettings, getSecret, 
       lastError,
       hasOpenaiKey: Boolean(getSecret("openaiApiKey")),
       hasTunnelToken: Boolean(getSecret("cloudflareTunnelToken")),
-      sttInstalled: isSttPackReadySync(dataRoot),
+      speechQueueDepth: pendingSpeech.length,
+      sttEngine: settings.liveSttEngine || "moonshine",
+      sttInstalled: settings.liveSttEngine === "whisper-turbo" ? whisperInfo.ready : moonshineReady,
+      moonshineReady,
+      whisperReady: whisperInfo.ready,
+      whisperInstalled: Boolean(whisperInfo.binary),
+      whisperAvailable: whisperInfo.available,
+      whisperDownloadJob,
+      whisperStatus: whisper.getStatus(),
       sttReady: sttClient.ready,
       sttDownload: sttDownloadJob,
       cfDownload: cfDownloadJob,
@@ -176,21 +254,7 @@ export function createLivePipeline({ appRoot, dataRoot, getSettings, getSecret, 
   }
 
   async function getStatus() {
-    const [sttInstalled, ready4b, ready12b] = await Promise.all([
-      isSttPackReady(dataRoot),
-      isLocalTranslatorReady(dataRoot, "4b"),
-      isLocalTranslatorReady(dataRoot, "12b"),
-    ]);
-    const base = getStatusPayloadSync();
-    return {
-      ...base,
-      sttInstalled,
-      localTranslator: {
-        ...base.localTranslator,
-        ready4b,
-        ready12b,
-      },
-    };
+    return getStatusPayloadSync();
   }
 
   function enqueueTts(utt) {
@@ -208,9 +272,10 @@ export function createLivePipeline({ appRoot, dataRoot, getSettings, getSecret, 
     if (ttsBusy) return;
     ttsBusy = true;
     try {
-      while (ttsQueue.length > 0 && mode !== "idle") {
+      while (ttsQueue.length > 0 && mode === "live") {
+        const { signal } = session;
         const utt = ttsQueue.shift();
-        const ageMs = Date.now() - utt.startedAtMs;
+        const ageMs = Date.now() - utt.endedAtMs;
         if (ageMs > STALE_AUDIO_MS) {
           droppedCount += 1;
           pushUtterance({ ...utt, status: "dropped" });
@@ -234,8 +299,15 @@ export function createLivePipeline({ appRoot, dataRoot, getSettings, getSecret, 
             totalStep: 5,
             skipPronunciationMap: true,
           });
+          if (signal.aborted) continue;
+          if (Date.now() - utt.endedAtMs > STALE_AUDIO_MS) {
+            droppedCount++;
+            pushUtterance({ ...utt, status: "dropped" });
+            broadcastBooth("status", getStatusPayloadSync());
+            continue;
+          }
           metrics.ttsMs = Date.now() - startedAt;
-          metrics.lagMs = Date.now() - utt.startedAtMs;
+          metrics.lagMs = Date.now() - utt.endedAtMs;
 
           const { queuedBeforeSec } = hlsBroadcaster.pushWavBuffer(result.wavBuffer);
           const mp3Buffer = encodeWavToMp3Buffer(result.wavBuffer);
@@ -257,6 +329,7 @@ export function createLivePipeline({ appRoot, dataRoot, getSettings, getSecret, 
             broadcastBooth("booth-audio", { seq: utt.seq, durationMs: voiced.audioDurationMs });
           }
         } catch (err) {
+          if (signal.aborted) continue;
           lastError = `Live TTS error: ${err.message}`;
         }
         broadcastBooth("status", getStatusPayloadSync());
@@ -266,7 +339,7 @@ export function createLivePipeline({ appRoot, dataRoot, getSettings, getSecret, 
     }
   }
 
-  async function handleKoreanTranscript(ev) {
+  async function handleKoreanTranscript(ev, signal) {
     const ko = String(ev.ko || "").trim();
     if (!ko) return;
     metrics.sttMs = ev.sttMs || 0;
@@ -299,9 +372,17 @@ export function createLivePipeline({ appRoot, dataRoot, getSettings, getSecret, 
           apiKey: getSecret("openaiApiKey"),
           glossary: settings.liveGlossary,
         };
-    const trRes = await translator.translate(ko, trConfig);
+    const trRes = await translator.translate(ko, {
+      ...trConfig, signal, corrections: settings.liveCorrections, mixed: settings.liveSttEngine === "whisper-turbo",
+    });
+    if (signal.aborted) return;
     metrics.translateMs = trRes.elapsedMs || 0;
-    if (!trRes.en) return;
+    if (!trRes.en) {
+      broadcastBooth("utterance", { ...baseUtt, status: trRes.review ? "review" : "skipped" });
+      if (trRes.review) droppedCount++;
+      broadcastBooth("status", getStatusPayloadSync());
+      return;
+    }
 
     const translated = { ...baseUtt, en: trRes.en, status: "translated" };
     pushUtterance(translated);
@@ -309,12 +390,25 @@ export function createLivePipeline({ appRoot, dataRoot, getSettings, getSecret, 
     broadcastBooth("status", getStatusPayloadSync());
   }
 
+  function publishMode() {
+    modeRevision += 1;
+    listenerServer.broadcastSse("state", {
+      mode,
+      firstAudioSeq,
+      churchName: getSettings().liveChurchName || "ShalomCast Live",
+    });
+    broadcastBooth("status", getStatusPayloadSync());
+  }
+
   async function startLive() {
+    if (demoRunning) throw new Error("Stop the demo before starting live translation.");
     if (mode === "live") return getStatus();
     if (mode === "paused") return resumeLive();
 
-    const ready = await isSttPackReady(dataRoot);
+    const useWhisper = getSettings().liveSttEngine === "whisper-turbo";
+    const ready = useWhisper ? whisperStatus(dataRoot).ready : await isSttPackReady(dataRoot);
     if (!ready) {
+      if (useWhisper) throw new Error("Install Whisper Turbo in Settings → Live Translation.");
       throw new Error("STT Pack (Silero VAD + Moonshine Korean) is not downloaded yet.");
     }
     const settings = getSettings();
@@ -336,33 +430,39 @@ export function createLivePipeline({ appRoot, dataRoot, getSettings, getSecret, 
     lastError = null;
     droppedCount = 0;
     translator.resetHistory();
-    hlsBroadcaster.start();
-    await sttClient.init(sttModelsDir(dataRoot));
+    try {
+      if (useWhisper) await whisper.ensureRunning(getWhisperModelPath(dataRoot));
+      await sttClient.init(sttModelsDir(dataRoot), settings.liveSttEngine);
+      hlsBroadcaster.start();
+    } catch (err) {
+      await sttClient.dispose();
+      await Promise.all([localLlama.stop(), whisper.stop()]);
+      throw err;
+    }
     mode = "live";
-    listenerServer.broadcastSse("state", { mode, churchName: settings.liveChurchName || "ShalomCast Live" });
-    broadcastBooth("status", getStatusPayloadSync());
+    publishMode();
     return getStatus();
   }
 
   async function pauseLive() {
     if (mode !== "live") return getStatus();
     mode = "paused";
+    cancelPendingAudio();
     metrics.vadActive = false;
+    publishMode();
     await sttClient.reset();
-    listenerServer.broadcastSse("state", { mode, churchName: getSettings().liveChurchName || "ShalomCast Live" });
-    broadcastBooth("status", getStatusPayloadSync());
     return getStatus();
   }
 
   async function resumeLive() {
     if (mode !== "paused") return getStatus();
     mode = "live";
-    listenerServer.broadcastSse("state", { mode, churchName: getSettings().liveChurchName || "ShalomCast Live" });
-    broadcastBooth("status", getStatusPayloadSync());
+    publishMode();
     return getStatus();
   }
 
   function stopDemoLoop() {
+    demoId += 1;
     demoRunning = false;
     if (demoTimer) {
       clearTimeout(demoTimer);
@@ -373,28 +473,31 @@ export function createLivePipeline({ appRoot, dataRoot, getSettings, getSecret, 
   async function stopLive() {
     stopDemoLoop();
     mode = "idle";
-    ttsQueue = [];
+    cancelPendingAudio();
     metrics.vadActive = false;
     metrics.vadProb = 0;
-    hlsBroadcaster.clearQueue();
     hlsBroadcaster.stop();
+    publishMode();
     await sttClient.dispose();
-    await localLlama.stop();
-    listenerServer.broadcastSse("state", { mode, churchName: getSettings().liveChurchName || "ShalomCast Live" });
-    broadcastBooth("status", getStatusPayloadSync());
+    await Promise.all([localLlama.stop(), whisper.stop()]);
     return getStatus();
   }
 
   async function runDemo() {
-    // Toggleable continuous real-time demo loop so iPhone lock-screen tests always have live speech.
-    if (demoRunning) {
-      stopDemoLoop();
-      mode = "idle";
-      hlsBroadcaster.clearQueue();
-      listenerServer.broadcastSse("state", { mode, churchName: getSettings().liveChurchName || "ShalomCast Live" });
-      broadcastBooth("status", getStatusPayloadSync());
-      return { ok: true, demoRunning: false, mode, hls: hlsBroadcaster.getStats() };
-    }
+    const id = await changeMode(async () => {
+      if (demoRunning) {
+        await stopLive();
+        return null;
+      }
+      if (mode !== "idle") throw new Error("Stop live translation before starting the demo.");
+      hlsBroadcaster.start();
+      demoRunning = true;
+      demoIdx = 0;
+      mode = "live";
+      publishMode();
+      return ++demoId;
+    });
+    if (!id || id !== demoId) return { ok: true, demoRunning, mode, hls: hlsBroadcaster.getStats() };
 
     const samples = [
       {
@@ -415,13 +518,8 @@ export function createLivePipeline({ appRoot, dataRoot, getSettings, getSecret, 
       },
     ];
 
-    demoRunning = true;
-    demoIdx = 0;
-    hlsBroadcaster.start();
-    mode = "live";
-    listenerServer.broadcastSse("state", { mode, churchName: getSettings().liveChurchName || "ShalomCast Live" });
-
     const emitOne = async () => {
+      const { signal } = session;
       const s = samples[demoIdx % samples.length];
       demoIdx += 1;
       const seq = nextSeq++;
@@ -434,7 +532,7 @@ export function createLivePipeline({ appRoot, dataRoot, getSettings, getSecret, 
         totalStep: 5,
         skipPronunciationMap: true,
       });
-      if (!demoRunning) return null;
+      if (signal.aborted || id !== demoId) return null;
       const { queuedBeforeSec } = hlsBroadcaster.pushWavBuffer(res.wavBuffer);
       const mp3Buffer = encodeWavToMp3Buffer(res.wavBuffer);
       boothAudioCache.set(seq, { wavBuffer: res.wavBuffer, mp3Buffer });
@@ -459,10 +557,10 @@ export function createLivePipeline({ appRoot, dataRoot, getSettings, getSecret, 
     };
 
     const scheduleNext = (lastDurationMs = 2800) => {
-      if (!demoRunning) return;
+      if (id !== demoId) return;
       const delayMs = Math.max(1200, (lastDurationMs || 2800) + 650);
       demoTimer = setTimeout(async () => {
-        if (!demoRunning) return;
+        if (id !== demoId) return;
         let nextDur = 2800;
         try {
           if (mode === "live") {
@@ -470,6 +568,7 @@ export function createLivePipeline({ appRoot, dataRoot, getSettings, getSecret, 
             if (emitted?.audioDurationMs) nextDur = emitted.audioDurationMs;
           }
         } catch (err) {
+          if (id !== demoId) return;
           lastError = `Demo TTS error: ${err.message}`;
         }
         scheduleNext(nextDur);
@@ -477,7 +576,14 @@ export function createLivePipeline({ appRoot, dataRoot, getSettings, getSecret, 
       if (typeof demoTimer.unref === "function") demoTimer.unref();
     };
 
-    const first = await emitOne();
+    let first;
+    try {
+      first = await emitOne();
+    } catch (err) {
+      await changeMode(() => id === demoId && stopLive());
+      throw err;
+    }
+    if (id !== demoId) return { ok: true, demoRunning, mode };
     scheduleNext(first?.audioDurationMs || 2800);
     broadcastBooth("status", getStatusPayloadSync());
     return { ok: true, demoRunning: true, mode, count: first ? 1 : 0, utterances: first ? [first] : [], hls: hlsBroadcaster.getStats() };
@@ -488,11 +594,12 @@ export function createLivePipeline({ appRoot, dataRoot, getSettings, getSecret, 
     const settings = getSettings();
 
     // 1. STT Pack
-    const sttOk = await isSttPackReady(dataRoot);
+    const turbo = settings.liveSttEngine === "whisper-turbo";
+    const sttOk = turbo ? whisperStatus(dataRoot).ready : await isSttPackReady(dataRoot);
     checks.push({
       key: "stt",
       ok: sttOk,
-      detail: sttOk ? "Silero VAD + moonshine-base-ko ready" : "Not downloaded (~66 MB)",
+      detail: turbo ? (sttOk ? "Whisper Turbo ready" : "Whisper Turbo missing") : sttOk ? "Silero VAD + moonshine-base-ko ready" : "Not downloaded (~66 MB)",
     });
 
     // 2. Translator probe
@@ -578,7 +685,34 @@ export function createLivePipeline({ appRoot, dataRoot, getSettings, getSecret, 
     return { ok: checks.every((c) => c.ok), checks };
   }
 
+  function reportDownload(job) {
+    let lastSent = 0;
+    return event => {
+      const now = Date.now();
+      const changed = job.file !== event.file || (event.status && job.status !== event.status);
+      Object.assign(job, event);
+      if (!changed && now - lastSent < 200) return;
+      lastSent = now;
+      broadcastBooth("status", getStatusPayloadSync());
+    };
+  }
+
+  function startWhisperDownload() {
+    if (whisperDownloadJob?.running) return whisperDownloadJob;
+    if (sttDownloadJob?.running) throw new Error("Wait for Moonshine to finish installing.");
+    const job = { running: true, status: "starting" };
+    whisperDownloadJob = job;
+    downloadWhisperPack(dataRoot, reportDownload(job)).then(() => { job.status = "done"; })
+      .catch(err => { job.status = "error"; job.error = err.message; })
+      .finally(() => {
+        job.running = false;
+        broadcastBooth("status", getStatusPayloadSync());
+      });
+    return job;
+  }
+
   function startSttDownload() {
+    if (whisperDownloadJob?.running) throw new Error("Wait for Whisper to finish installing.");
     if (sttDownloadJob?.running) return sttDownloadJob;
     const job = {
       running: true,
@@ -591,10 +725,7 @@ export function createLivePipeline({ appRoot, dataRoot, getSettings, getSecret, 
       error: null,
     };
     sttDownloadJob = job;
-    downloadSttPack(dataRoot, (ev) => {
-      Object.assign(job, ev);
-      broadcastBooth("status", getStatusPayloadSync());
-    })
+    downloadSttPack(dataRoot, reportDownload(job))
       .then(() => {
         job.status = "done";
       })
@@ -685,9 +816,10 @@ export function createLivePipeline({ appRoot, dataRoot, getSettings, getSecret, 
     return job;
   }
 
-  async function testTranslate(rawText) {
+  async function testTranslate(rawText, settings = getSettings(), key = getSecret("openaiApiKey")) {
+    if (mode !== "idle") throw new Error("Stop the broadcast before testing translation.");
     const ko = String(rawText || "성도 여러분, 주일 예배에 오신 것을 환영합니다.").trim();
-    const settings = getSettings();
+
     const translatorMode = settings.liveTranslatorMode || "cloud";
     if (translatorMode === "local-gemma") {
       const tier = settings.liveLocalModelTier || recommendedTier;
@@ -696,17 +828,19 @@ export function createLivePipeline({ appRoot, dataRoot, getSettings, getSecret, 
         mode: "local-gemma",
         tier,
         endpoint: localLlama.baseUrl,
-        glossary: settings.liveGlossary,
-      });
+        mixed: settings.liveSttEngine === "whisper-turbo",
+        glossary: settings.liveGlossary, corrections: settings.liveCorrections,
+      }, ko);
       return { ok: true, ko, en: res.en, elapsedMs: res.elapsedMs, mode: "local-gemma", model: res.model };
     }
     const res = await translator.probe({
       mode: "cloud",
       endpoint: settings.liveTranslatorEndpoint,
       model: settings.liveTranslatorModel,
-      apiKey: getSecret("openaiApiKey"),
-      glossary: settings.liveGlossary,
-    });
+      apiKey: key,
+      mixed: settings.liveSttEngine === "whisper-turbo",
+      glossary: settings.liveGlossary, corrections: settings.liveCorrections,
+    }, ko);
     return { ok: true, ko, en: res.en, elapsedMs: res.elapsedMs, mode: "cloud", model: res.model };
   }
 
@@ -721,8 +855,7 @@ export function createLivePipeline({ appRoot, dataRoot, getSettings, getSecret, 
       await listenerServer.start();
     },
     async stopAll() {
-      await stopLive();
-      await localLlama.stop();
+      await changeMode(stopLive);
       await tunnel.stop();
       await listenerServer.stop();
       for (const res of boothClients) {
@@ -732,6 +865,7 @@ export function createLivePipeline({ appRoot, dataRoot, getSettings, getSecret, 
     },
     killSync() {
       localLlama.killSync();
+      whisper.killSync();
       tunnel.killSync();
     },
     getStatus,
@@ -749,22 +883,33 @@ export function createLivePipeline({ appRoot, dataRoot, getSettings, getSecret, 
       res.on("close", cleanup);
       res.on("error", cleanup);
     },
-    pushAudioPcm16(int16Buf) {
-      if (mode !== "live") return;
+    pushAudioPcm16(int16Buf, revision = modeRevision) {
+      if (clearing || Number(revision) !== modeRevision) return;
+      if (mode !== "live" || demoRunning) return;
       sttClient.pushPcm16(int16Buf);
     },
     getBoothAudio(seq) {
       return boothAudioCache.get(Number(seq))?.wavBuffer || null;
     },
-    startLive,
-    pauseLive,
-    resumeLive,
-    stopLive,
-    clearTranscript() {
-      utterances = [];
-      listenerServer.broadcastSse("clear", {});
-      broadcastBooth("clear", {});
-    },
+    startLive: () => changeMode(startLive),
+    pauseLive: () => changeMode(pauseLive),
+    resumeLive: () => changeMode(resumeLive),
+    stopLive: () => changeMode(stopLive),
+    clearTranscript: () => changeMode(async () => {
+      clearing = true;
+      try {
+        cancelPendingAudio();
+        translator.resetHistory();
+        utterances = [];
+        listenerServer.broadcastSse("clear", {});
+        broadcastBooth("clear", {});
+        publishMode();
+        await sttClient.reset();
+      } finally {
+        clearing = false;
+      }
+    }),
+    startWhisperDownload,
     runDemo,
     runPreflight,
     startSttDownload,

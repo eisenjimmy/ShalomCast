@@ -3,6 +3,7 @@ release/
 logs/
 models/
 _changelog/
+_documentation/
 .env
 .DS_Store
 ._*

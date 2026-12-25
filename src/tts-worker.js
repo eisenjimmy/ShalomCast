@@ -3,6 +3,7 @@ import { SupertonicEngine } from "./supertonic.js";
 
 let engine = null;
 let chain = Promise.resolve();
+let closing = false;
 
 function enqueue(task) {
   chain = chain.then(task, task);
@@ -11,7 +12,9 @@ function enqueue(task) {
 
 parentPort.on("message", (msg) => {
   const { id, type } = msg || {};
+  if (type === "dispose") closing = true;
   enqueue(async () => {
+    if (closing && type !== "dispose") return;
     try {
       if (type === "init") {
         if (engine && engine.modelDir !== msg.modelDir) {
@@ -76,6 +79,8 @@ parentPort.on("message", (msg) => {
         ok: false,
         error: error instanceof Error ? error.message : String(error),
       });
+    } finally {
+      if (type === "dispose") parentPort.close();
     }
   });
 });

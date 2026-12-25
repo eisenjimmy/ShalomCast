@@ -1,6 +1,6 @@
 {
   "name": "shalomcast",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Church sound-booth desktop app for offline AI announcement reading (Supertonic 3 ONNX) and live Korean-to-English worship interpretation.",
   "license": "MIT",
   "author": "Jimmy Park",
@@ -31,11 +31,14 @@
     "download-model": "node scripts/download-model.mjs",
     "generate-icons": "node scripts/build-icons.mjs",
     "test:tts": "node scripts/test-tts.mjs",
-    "check": "node --check src/main.js && node --check src/secrets.js && node --check src/service.js && node --check src/supertonic.js && node --check src/tts-worker.js && node --check src/preload.cjs && node --check src/live/hls-broadcaster.js && node --check src/live/listener-server.js && node --check src/live/asset-manager.js && node --check src/live/local-llama-manager.js && node --check src/live/stt-worker.js && node --check src/live/stt-client.js && node --check src/live/translator.js && node --check src/live/tunnel-manager.js && node --check src/live/pipeline.js && node --check src/renderer/i18n.js && node --check src/renderer/app.js && node --check src/renderer/live-view.js && node --check src/renderer/pcm-worklet.js && node --check src/renderer/chime.js && node --check src/renderer/segments.js && node --check scripts/download-model.mjs && node --check scripts/test-tts.mjs && node --check scripts/cloudflare-standby-worker.js",
+    "check": "node --check src/main.js && node --check src/secrets.js && node --check src/service.js && node --check src/supertonic.js && node --check src/tts-worker.js && node --check src/preload.cjs && node --check src/live/hls-broadcaster.js && node --check src/live/listener-server.js && node --check src/live/asset-manager.js && node --check src/live/local-llama-manager.js && node --check src/live/local-whisper-manager.js && node --check src/live/stt-worker.js && node --check src/live/stt-client.js && node --check src/live/translator.js && node --check src/live/tunnel-manager.js && node --check src/live/pipeline.js && node --check src/renderer/i18n.js && node --check src/renderer/app.js && node --check src/renderer/live-view.js && node --check src/renderer/pcm-worklet.js && node --check src/renderer/chime.js && node --check src/renderer/segments.js && node --check scripts/download-model.mjs && node --check scripts/test-tts.mjs && node --check scripts/cloudflare-standby-worker.js",
     "build:dir": "electron-builder --dir",
+    "build:whisper": "bash scripts/build-whisper-mac.sh",
     "build:mac": "electron-builder --mac dmg zip",
+    "build:mac:x64": "electron-builder --mac dmg zip --x64",
     "build:win": "electron-builder --win nsis zip --x64",
-    "build:win:arm64": "electron-builder --win nsis zip --arm64"
+    "build:win:arm64": "electron-builder --win nsis zip --arm64",
+    "test": "node --test tests/live.test.mjs && node tests/renderer.cjs"
   },
   "dependencies": {
     "@breezystack/lamejs": "^1.2.7",
@@ -75,6 +78,7 @@
       "output": "release"
     },
     "mac": {
+      "extraResources": [{ "from": "models/whisper", "to": "whisper", "filter": ["whisper-server", "LICENSE"] }],
       "category": "public.app-category.utilities",
       "icon": "build/icon.icns",
       "entitlements": "build/entitlements.mac.plist",

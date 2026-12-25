@@ -119,6 +119,7 @@ export function createListenerServer({ appRoot, host = "127.0.0.1", port = 49161
       const body = JSON.stringify({
         ok: true,
         mode: snap.mode,
+        firstAudioSeq: snap.firstAudioSeq,
         churchName: snap.churchName,
         utterances: snap.utterances.slice(-20),
       });
@@ -146,6 +147,7 @@ export function createListenerServer({ appRoot, host = "127.0.0.1", port = 49161
       const snap = getSnapshot();
       res.write(`event: init\ndata: ${JSON.stringify({
         mode: snap.mode,
+        firstAudioSeq: snap.firstAudioSeq,
         churchName: snap.churchName,
         utterances: snap.utterances.slice(-15),
       })}\n\n`);

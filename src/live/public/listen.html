@@ -513,6 +513,8 @@
         let subSize = Number(localStorage.getItem("sc_sub_size") || 26);
         let showKorean = localStorage.getItem("sc_show_ko") === "1";
         let mode = "idle";
+        let firstAudioSeq = 1;
+        let playbackRevision = 0;
         let isListening = false;
         let audioMode = "none"; // none | webaudio | mp3 | hls
         let webAudioCtx = null;
@@ -549,7 +551,14 @@
           }
         }
 
-        function setMode(nextMode, nextName) {
+        function setMode(nextMode, nextName, firstSeq = 1) {
+          if (firstSeq < firstAudioSeq) return;
+          if (firstSeq > firstAudioSeq || (mode === "live" && nextMode !== "live")) {
+            firstAudioSeq = firstSeq;
+            lastVoicedReceivedAt = 0;
+            cancelClips();
+          }
+          liveAudio.muted = nextMode !== "live";
           if (nextName) {
             churchName = nextName;
             churchNameEl.textContent = churchName;
@@ -707,10 +716,10 @@
           koNode.textContent = utt.ko || "";
           koNode.hidden = !showKorean || !utt.ko;
 
-          if (utt.status === "voiced" && utt.seq) {
+          if (mode === "live" && utt.status === "voiced" && utt.seq >= firstAudioSeq) {
             if (utt.seq > lastVoicedSeq) {
               lastVoicedSeq = utt.seq;
-              lastVoicedReceivedAt = Date.now();
+              lastVoicedReceivedAt = isInitialLoad ? 0 : Date.now();
             }
             if (!isInitialLoad && isListening && !triggeredAudioSeqs.has(utt.seq)) {
               triggeredAudioSeqs.add(utt.seq);
@@ -825,7 +834,7 @@
 
         async function playClipElementFallback(seq) {
           try {
-            liveAudio.muted = false;
+            liveAudio.muted = mode !== "live";
             liveAudio.volume = 1.0;
             liveAudio.src = "/audio/" + seq + ".mp3";
             await liveAudio.play();
@@ -837,10 +846,12 @@
             earphoneHint.textContent = "자막과 동기화되어 재생 중";
             await new Promise((resolve) => {
               const done = () => {
+                liveAudio.removeEventListener("pause", done);
                 liveAudio.removeEventListener("ended", done);
                 liveAudio.removeEventListener("error", done);
                 resolve();
               };
+              liveAudio.addEventListener("pause", done);
               liveAudio.addEventListener("ended", done);
               liveAudio.addEventListener("error", done);
             });
@@ -858,6 +869,7 @@
           try {
             while (webAudioQueue.length > 0 && isListening && audioMode === "webaudio") {
               const seq = webAudioQueue.shift();
+              const revision = playbackRevision;
               try {
                 if (!webAudioCtx || webAudioCtx.state === "closed") {
                   const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -867,7 +879,7 @@
                 const ab = await fetchClipBuffer(seq);
                 if (!ab || !isListening || audioMode !== "webaudio") continue;
                 const decoded = await webAudioCtx.decodeAudioData(ab);
-                if (!isListening || audioMode !== "webaudio") continue;
+                if (revision !== playbackRevision || !isListening || audioMode !== "webaudio") continue;
                 const src = webAudioCtx.createBufferSource();
                 src.buffer = decoded;
                 src.connect(webAudioCtx.destination);
@@ -893,7 +905,7 @@
                 }
                 spokenSeqs.add(seq);
               } catch {
-                if (isListening && audioMode === "webaudio") {
+                if (revision === playbackRevision && isListening && audioMode === "webaudio") {
                   await playClipElementFallback(seq);
                 }
               }
@@ -932,7 +944,7 @@
                { url: "/live.mp3", mode: "mp3", hint: "실시간 오디오 재생 중" }]
             : [{ url: "/live.mp3", mode: "mp3", hint: "실시간 오디오 재생 중" }];
           for (const c of candidates) {
-            liveAudio.muted = false;
+            liveAudio.muted = mode !== "live";
             liveAudio.volume = 1.0;
             liveAudio.src = c.url + "?t=" + Date.now();
             try {
@@ -1003,7 +1015,9 @@
           if (isListening && audioMode !== "webaudio") startAudio("sync");
         });
 
-        function stopAudioStateOnly() {
+        function cancelClips() {
+          playbackRevision += 1;
+          if (audioMode === "webaudio") liveAudio.pause();
           stopHighlightTicker();
           clearHlsHighlightTimers();
           webAudioQueue = [];
@@ -1011,6 +1025,10 @@
             try { webAudioSrc.stop(); } catch {}
             webAudioSrc = null;
           }
+        }
+
+        function stopAudioStateOnly() {
+          cancelClips();
           if (iosUnlockAudio) {
             try {
               iosUnlockAudio.pause();
@@ -1058,7 +1076,7 @@
             if (!res.ok) return;
             const data = await res.json();
             reconnectBanner.hidden = true;
-            setMode(data.mode, data.churchName);
+            setMode(data.mode, data.churchName, data.firstAudioSeq);
             if (Array.isArray(data.utterances)) {
               const initial = !hasHydratedFeed;
               hasHydratedFeed = true;
@@ -1100,7 +1118,7 @@
             lastSseAt = Date.now();
             reconnectBanner.hidden = true;
             const data = JSON.parse(ev.data || "{}");
-            setMode(data.mode, data.churchName);
+            setMode(data.mode, data.churchName, data.firstAudioSeq);
             if (Array.isArray(data.utterances)) {
               const initial = !hasHydratedFeed;
               hasHydratedFeed = true;
@@ -1111,7 +1129,7 @@
             sseHealthy = true;
             lastSseAt = Date.now();
             const data = JSON.parse(ev.data || "{}");
-            setMode(data.mode, data.churchName);
+            setMode(data.mode, data.churchName, data.firstAudioSeq);
           });
           es.addEventListener("utterance", (ev) => {
             sseHealthy = true;

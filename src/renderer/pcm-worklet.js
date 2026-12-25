@@ -13,9 +13,16 @@ class Pcm16CaptureProcessor extends AudioWorkletProcessor {
     this.outIdx = 0;
     this.sumSq = 0;
     this.rmsCount = 0;
+    this.revision = null;
+    this.port.onmessage = ({ data }) => {
+      // Never carry a partial microphone frame across pause/resume.
+      this.revision = data;
+      this.cursor = this.outIdx = this.sumSq = this.rmsCount = 0;
+    };
   }
 
   process(inputs) {
+    if (this.revision === null) return true;
     const input = inputs[0];
     if (!input || !input.length) return true;
     const ch0 = input[0];
@@ -40,7 +47,7 @@ class Pcm16CaptureProcessor extends AudioWorkletProcessor {
       if (this.outIdx >= CHUNK_SAMPLES) {
         const rms = Math.sqrt(this.sumSq / Math.max(1, this.rmsCount));
         const copy = new Int16Array(this.outBuf);
-        this.port.postMessage({ pcm: copy, rms }, [copy.buffer]);
+        this.port.postMessage({ pcm: copy, rms, revision: this.revision }, [copy.buffer]);
         this.outIdx = 0;
         this.sumSq = 0;
         this.rmsCount = 0;

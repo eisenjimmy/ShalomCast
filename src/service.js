@@ -68,6 +68,8 @@ const DEFAULT_SETTINGS = {
   // Live Korean -> English worship translation (non-secret preferences)
   liveChurchName: "ShalomCast Live",
   livePublicUrl: "",
+  liveSttEngine: "moonshine",
+  liveCorrections: "",
   liveTranslatorMode: "cloud", // cloud | local-gemma
   liveLocalModelTier: totalmem() >= 28 * 1024 ** 3 ? "12b" : "4b", // 4b | 12b
   liveTranslatorEndpoint: "https://api.openai.com/v1/chat/completions",
@@ -77,7 +79,7 @@ const DEFAULT_SETTINGS = {
   liveInputDeviceLabel: "",
   liveBoothOutputEnabled: false,
   liveBoothOutputDeviceId: "",
-  liveGlossary: "대강절=Advent\n권사님=Senior Deaconess\n장로님=Elder\n집사님=Deacon\n성찬식=Holy Communion\n수요예배=Wednesday Worship Service",
+  liveGlossary: "대강절=Advent\n권사님=Senior Deaconess\n장로님=Elder\n집사님=Deacon\n성찬식=Holy Communion\n수요예배=Wednesday Worship Service\n성도 여러분=Dear congregation\n담임목사님=Senior Pastor\n부목사님=Associate Pastor\n전도사님=Pastor\n주일예배=Sunday Worship Service\n새벽기도회=Dawn Prayer Meeting\n구역예배=Small Group Worship\n통성기도=Concerted Prayer\n축도=Benediction\n봉헌=Offering\n사순절=Lent\n부활절=Easter\n추수감사절=Thanksgiving Sunday\n성탄절=Christmas",
 };
 
 function cleanText(value) {
@@ -251,6 +253,7 @@ function detectNativeVoices() {
 class SupertonicWorkerClient {
   constructor() {
     this.worker = null;
+    this.closing = false;
     this.pending = new Map();
     this.initPromise = null;
     this.status = {
@@ -293,6 +296,7 @@ class SupertonicWorkerClient {
   }
 
   _call(payload, timeoutMs = 120000) {
+    if (this.closing) return Promise.reject(new Error("Service shutting down."));
     const worker = this._ensureWorker();
     const id = randomUUID();
     return new Promise((resolve, reject) => {
@@ -379,19 +383,15 @@ class SupertonicWorkerClient {
   }
 
   async dispose() {
+    this.closing = true;
     this._rejectAll(new Error("Service shutting down."));
-    if (this.worker) {
-      const w = this.worker;
-      this.worker = null;
-      await Promise.race([
-        new Promise((resolve) => {
-          w.once("exit", resolve);
-          w.postMessage({ id: randomUUID(), type: "dispose" });
-        }),
-        new Promise((resolve) => setTimeout(resolve, 1500)),
-      ]);
-      await w.terminate().catch(() => {});
-    }
+    const worker = this.worker;
+    if (!worker) return;
+    // Do not destroy a Node environment while ONNX has a native callback in flight.
+    await new Promise(resolve => {
+      worker.once("exit", resolve);
+      worker.postMessage({ id: randomUUID(), type: "dispose" });
+    });
   }
 }
 
@@ -666,6 +666,8 @@ export async function createAnnouncerService({ appRoot, dataRoot = appRoot, reso
       pronunciationMap: typeof raw.pronunciationMap === "string" ? raw.pronunciationMap : DEFAULT_SETTINGS.pronunciationMap,
       liveChurchName: typeof raw.liveChurchName === "string" && raw.liveChurchName.trim() ? raw.liveChurchName.trim().slice(0, 80) : DEFAULT_SETTINGS.liveChurchName,
       livePublicUrl: typeof raw.livePublicUrl === "string" ? raw.livePublicUrl.trim().replace(/\/+$/, "") : "",
+      liveSttEngine: raw.liveSttEngine === "whisper-turbo" ? "whisper-turbo" : "moonshine",
+      liveCorrections: typeof raw.liveCorrections === "string" ? raw.liveCorrections : "",
       liveTranslatorMode: raw.liveTranslatorMode === "local-gemma" ? "local-gemma" : "cloud",
       liveLocalModelTier: raw.liveLocalModelTier === "12b" ? "12b" : "4b",
       liveTranslatorEndpoint: typeof raw.liveTranslatorEndpoint === "string" && raw.liveTranslatorEndpoint.trim() ? raw.liveTranslatorEndpoint.trim() : DEFAULT_SETTINGS.liveTranslatorEndpoint,
@@ -681,6 +683,11 @@ export async function createAnnouncerService({ appRoot, dataRoot = appRoot, reso
 
   async function saveSettings(updates = {}) {
     const cleanUpdates = { ...updates };
+    if (livePipeline.mode !== "idle" && ["liveSttEngine", "liveTranslatorMode", "liveLocalModelTier",
+      "liveTranslatorEndpoint", "liveTranslatorModel", "liveCorrections", "openaiApiKey"].some(k =>
+      k in cleanUpdates && cleanUpdates[k] !== settings[k])) {
+      throw new Error("Stop live translation before changing engines or credentials.");
+    }
     // Never write API keys or tunnel tokens to plaintext settings.json.
     if ("openaiApiKey" in cleanUpdates) {
       if (cleanUpdates.openaiApiKey !== undefined) await secretStore.set("openaiApiKey", cleanUpdates.openaiApiKey);
@@ -736,7 +743,13 @@ export async function createAnnouncerService({ appRoot, dataRoot = appRoot, reso
   async function writeScript(script) {
     await fsp.mkdir(scriptsDir, { recursive: true });
     const filePath = path.join(scriptsDir, `${sanitizeId(script.id)}.json`);
-    await fsp.writeFile(filePath, `${JSON.stringify(script, null, 2)}\n`, "utf8");
+    const temp = `${filePath}.${randomUUID()}.tmp`;
+    try {
+      await fsp.writeFile(temp, `${JSON.stringify(script, null, 2)}\n`, "utf8");
+      await fsp.rename(temp, filePath);
+    } finally {
+      await fsp.rm(temp, { force: true }).catch(() => {});
+    }
     return script;
   }
 
@@ -855,6 +868,7 @@ export async function createAnnouncerService({ appRoot, dataRoot = appRoot, reso
       try {
         return await supertonic.synthesize(processedText, options);
       } catch (err) {
+        if (supertonic.closing) throw err;
         console.warn("[ShalomCast] Supertonic failed, falling back to native TTS:", err.message);
       }
     }
@@ -894,7 +908,7 @@ export async function createAnnouncerService({ appRoot, dataRoot = appRoot, reso
         const raw = await readRawBody(req, 512 * 1024);
         const usable = raw.length - (raw.length % 2);
         const ab = raw.buffer.slice(raw.byteOffset, raw.byteOffset + usable);
-        livePipeline.pushAudioPcm16(new Int16Array(ab));
+        livePipeline.pushAudioPcm16(new Int16Array(ab), req.headers["x-capture-revision"]);
         res.writeHead(204);
         res.end();
         return;
@@ -919,7 +933,7 @@ export async function createAnnouncerService({ appRoot, dataRoot = appRoot, reso
       return sendJson(res, 200, { ok: true, live: await livePipeline.stopLive() });
     }
     if (req.method === "POST" && pathname === "/api/live/clear") {
-      livePipeline.clearTranscript();
+      await livePipeline.clearTranscript();
       return sendJson(res, 200, { ok: true });
     }
     if (req.method === "POST" && pathname === "/api/live/demo") {
@@ -935,6 +949,9 @@ export async function createAnnouncerService({ appRoot, dataRoot = appRoot, reso
       } catch (err) {
         return sendJson(res, 500, { ok: false, error: err.message });
       }
+    }
+    if (req.method === "POST" && pathname === "/api/live/download-whisper") {
+      return sendJson(res, 202, { ok: true, job: livePipeline.startWhisperDownload() });
     }
     if (req.method === "POST" && pathname === "/api/live/download-stt") {
       const job = livePipeline.startSttDownload();
@@ -957,7 +974,10 @@ export async function createAnnouncerService({ appRoot, dataRoot = appRoot, reso
     if (req.method === "POST" && pathname === "/api/live/test-translate") {
       try {
         const body = await readJsonBody(req);
-        const result = await livePipeline.testTranslate(body.text);
+        const draft = sanitizeSettings({ ...settings, ...body.settings });
+        const key = body.settings?.openaiApiKey ||
+          (draft.liveTranslatorEndpoint === settings.liveTranslatorEndpoint ? secretStore.get("openaiApiKey") : "");
+        const result = await livePipeline.testTranslate(body.text, draft, key);
         return sendJson(res, 200, result);
       } catch (err) {
         return sendJson(res, 500, { ok: false, error: err.message });

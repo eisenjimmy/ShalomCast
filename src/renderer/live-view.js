@@ -1,7 +1,15 @@
 // Modular Live Korean -> English Worship Translation booth view controller.
 
-export function createLiveViewController({ bridge, apiJson, tr, showToast, getSettings, getStatus, onOpenSettings, onSwitchToLive }) {
+export function createLiveViewController({ bridge, apiJson, tr, showToast, getSettings, patchSettings, getStatus, onOpenSettings, onSwitchToLive }) {
   const el = {
+    sttEngine: document.getElementById("sttEngine"),
+    sttBadge: document.getElementById("sttBadge"),
+    sttHelp: document.getElementById("sttHelp"),
+    sttProgress: document.getElementById("sttProgress"),
+    installStt: document.getElementById("installStt"),
+    corrections: document.getElementById("corrections"),
+    translationSample: document.getElementById("translationSample"),
+
     modeTabAnnouncements: document.getElementById("modeTabAnnouncements"),
     modeTabLive: document.getElementById("modeTabLive"),
     announcementsView: document.getElementById("announcementsView"),
@@ -85,7 +93,12 @@ export function createLiveViewController({ bridge, apiJson, tr, showToast, getSe
   let captureCtx = null;
   let captureStream = null;
   let captureNode = null;
+  let lastWarning = "";
+  let starting = false;
+  let boothSource = null;
+  let boothRevision = 0;
   let boothAudioCtx = null;
+  let currentBoothSinkId = "";
   let boothPlayChain = Promise.resolve();
   const uttCards = new Map();
 
@@ -130,7 +143,12 @@ export function createLiveViewController({ bridge, apiJson, tr, showToast, getSe
       if (!matchedInput && s.liveInputDeviceLabel) {
         matchedInput = inputs.find((d) => d.label === s.liveInputDeviceLabel);
       }
-      el.liveInputSelect.value = matchedInput ? matchedInput.deviceId : "";
+      if (s.liveInputDeviceId && !matchedInput) {
+        el.liveInputSelect.add(new Option(tr("inputUnavailable"), s.liveInputDeviceId));
+      }
+      el.liveInputSelect.value = matchedInput?.deviceId || s.liveInputDeviceId || "";
+      el.liveBoothOutputToggle.checked = Boolean(s.liveBoothOutputEnabled);
+      el.liveBoothOutputSelect.hidden = !s.liveBoothOutputEnabled;
 
       // Optional FM transmitter output
       const outputs = devices.filter((d) => d.kind === "audiooutput");
@@ -146,9 +164,11 @@ export function createLiveViewController({ bridge, apiJson, tr, showToast, getSe
         opt.textContent = dev.label || `Output ${dev.deviceId.slice(0, 6)}`;
         el.liveBoothOutputSelect.appendChild(opt);
       }
-      el.liveBoothOutputSelect.value = outputs.some((d) => d.deviceId === s.liveBoothOutputDeviceId)
-        ? s.liveBoothOutputDeviceId
-        : "";
+      if (s.liveBoothOutputDeviceId && !outputs.some((d) => d.deviceId === s.liveBoothOutputDeviceId)) {
+        el.liveBoothOutputSelect.add(new Option(tr("outputUnavailable"), s.liveBoothOutputDeviceId));
+        stopBoothAudio();
+      }
+      el.liveBoothOutputSelect.value = s.liveBoothOutputDeviceId || "";
     } catch (err) {
       console.warn("[ShalomCast Live] enumerateDevices failed:", err.message);
     }
@@ -167,7 +187,10 @@ export function createLiveViewController({ bridge, apiJson, tr, showToast, getSe
   }
 
   function applyStatus(st) {
-    if (!st) return;
+    if (!st || st.modeRevision < liveStatus?.modeRevision) return;
+    if (captureNode && st.modeRevision !== liveStatus?.modeRevision) {
+      captureNode.port.postMessage(st.mode === "live" && !st.demoRunning ? st.modeRevision : null);
+    }
     liveStatus = st;
     const mode = st.mode || "idle";
     const isLive = mode === "live";
@@ -181,7 +204,13 @@ export function createLiveViewController({ bridge, apiJson, tr, showToast, getSe
       ? tr("livePillPaused", { count: st.listeners || 0 })
       : tr("livePillLive", { count: st.listeners || 0 });
 
-    el.liveGoLiveButton.disabled = isLive;
+    if (!isLive) {
+      el.liveVuBar.style.width = "0%";
+      audioSendQueue = [];
+      stopBoothAudio();
+    }
+    el.liveInputSelect.disabled = active || starting;
+    el.liveDemoButton.disabled = starting || (active && !st.demoRunning);
     el.livePauseButton.disabled = !active;
     el.livePauseButton.textContent = isPaused ? tr("liveResume") : tr("livePauseWorship");
     el.liveStopButton.disabled = !active;
@@ -190,7 +219,7 @@ export function createLiveViewController({ bridge, apiJson, tr, showToast, getSe
     el.liveListenerBadge.textContent = `${st.listeners || 0} ${tr("liveListeners")}`;
 
     const m = st.metrics || {};
-    const totalMs = (m.sttMs || 0) + (m.translateMs || 0) + (m.ttsMs || 0);
+    const totalMs = m.lagMs || (m.sttMs || 0) + (m.translateMs || 0) + (m.ttsMs || 0);
     if (active && totalMs > 0) {
       el.liveTelemetry.hidden = false;
       el.liveTelemetry.textContent = tr("liveResponseTime", { sec: (totalMs / 1000).toFixed(1) });
@@ -198,7 +227,7 @@ export function createLiveViewController({ bridge, apiJson, tr, showToast, getSe
       el.liveTelemetry.hidden = true;
     }
     el.liveFreshnessLabel.textContent = active
-      ? (st.droppedCount > 0 ? tr("liveCatchingUp") : tr("liveFreshnessLive"))
+      ? (st.speechQueueDepth > 1 || st.ttsQueueDepth > 1 ? tr("liveCatchingUp") : tr("liveFreshnessLive"))
       : "";
 
     if (el.footerLiveDot) {
@@ -213,23 +242,29 @@ export function createLiveViewController({ bridge, apiJson, tr, showToast, getSe
 
     // Setup banner
     const sttInstalled = st.sttInstalled !== false;
-    const dl = st.sttDownload;
+    const turbo = st.sttEngine === "whisper-turbo";
+    const dl = turbo ? st.whisperDownloadJob : st.sttDownload;
+    updateSttSettings();
+    if (active && st.lastError && st.lastError !== lastWarning) showToast(st.lastError, true);
+    lastWarning = st.lastError;
     const lt = st.localTranslator || {};
     const usingLocal = (getSettings()?.liveTranslatorMode || lt.mode || "cloud") === "local-gemma";
     const activeTier = getSettings()?.liveLocalModelTier || lt.tier || "4b";
     const localReady = activeTier === "12b" ? Boolean(lt.ready12b) : Boolean(lt.ready4b);
     const needsKey = !usingLocal && !st.hasOpenaiKey && !/^https?:\/\/(127\.0\.0\.1|localhost)/i.test(getSettings()?.liveTranslatorEndpoint || "");
     const needsLocalModel = usingLocal && (!localReady || !lt.llamaInstalled);
-    if (!sttInstalled || (dl && dl.running)) {
+    el.liveGoLiveButton.disabled = Boolean(active || starting || !sttInstalled || dl?.running);
+    if (!sttInstalled || dl?.running) {
       el.liveSetupBanner.hidden = false;
-      el.liveDownloadSttButton.hidden = Boolean(dl && dl.running);
-      el.liveOpenSettingsButton.hidden = !(needsKey || needsLocalModel);
-      el.liveSetupText.textContent = tr("liveSetupDesc");
+      const unavailable = turbo && st.whisperAvailable === false;
+      el.liveDownloadSttButton.hidden = Boolean(unavailable || dl?.running);
+      el.liveOpenSettingsButton.hidden = false;
+      el.liveSetupText.textContent = unavailable ? tr("whisperMissing") : turbo ? tr("sttAccurate") : tr("liveSetupDesc");
       if (dl && dl.running) {
         el.liveSttProgressWrap.hidden = false;
-        const pct = dl.totalExpectedBytes ? Math.min(100, Math.round((dl.totalBytesReceived / dl.totalExpectedBytes) * 100)) : 0;
+        const pct = downloadPercent(dl);
         el.liveSttProgressBar.style.width = `${pct}%`;
-        el.liveSttProgressText.textContent = `${pct}% · ${dl.completedFiles}/${dl.totalFiles}`;
+        el.liveSttProgressText.textContent = pct + "% · " + (dl.file || "");
       } else if (dl && dl.status === "error") {
         el.liveSttProgressWrap.hidden = false;
         el.liveSttProgressText.textContent = `Error: ${dl.error}`;
@@ -280,6 +315,33 @@ export function createLiveViewController({ bridge, apiJson, tr, showToast, getSe
     if (st.publicUrl) renderQr(st.publicUrl);
   }
 
+  function downloadPercent(job) {
+    const total = job.totalExpectedBytes || job.totalBytes;
+    return total ? Math.min(100, Math.round(100 * (job.totalBytesReceived || job.receivedBytes || 0) / total)) : 0;
+  }
+
+  function updateSttSettings() {
+    const st = liveStatus || {};
+    const turbo = el.sttEngine.value === "whisper-turbo";
+    const ready = turbo ? st.whisperReady : st.moonshineReady ?? st.sttInstalled;
+    const unavailable = turbo && st.whisperAvailable === false;
+    const job = turbo ? st.whisperDownloadJob : st.sttDownload;
+    const active = st.mode === "live" || st.mode === "paused";
+    el.sttBadge.textContent = tr(ready ? "liveLocalReady" : "liveLocalMissing");
+    el.sttBadge.classList.toggle("ready", Boolean(ready));
+    el.installStt.hidden = Boolean(ready || unavailable || job?.running);
+    el.installStt.disabled = Boolean(st.sttDownload?.running || st.whisperDownloadJob?.running);
+    el.sttProgress.hidden = !job?.running;
+    el.sttProgress.max = 100;
+    el.sttProgress.value = job ? downloadPercent(job) : 0;
+    el.sttHelp.textContent = job?.running ? (job.file || "") + " · " + el.sttProgress.value + "%" :
+      job?.error || tr(active ? "stopBeforeChange" : unavailable ? "whisperMissing" : turbo ? "accurateHelp" : "fastHelp");
+    for (const control of [el.sttEngine, el.settingsLiveTranslatorMode, el.settingsLiveLocalTier,
+      el.settingsLiveEndpoint, el.settingsLiveModel, el.settingsOpenaiApiKey, el.corrections]) control.disabled = active;
+    el.settingsTestTranslateButton.disabled = active || testing;
+  }
+
+  let testing = false;
   function updateLocalTranslatorUi(lt = liveStatus?.localTranslator || {}) {
     if (!el.settingsLiveTranslatorMode) return;
     const isLocal = el.settingsLiveTranslatorMode.value === "local-gemma";
@@ -340,7 +402,8 @@ export function createLiveViewController({ bridge, apiJson, tr, showToast, getSe
     }
     card.classList.toggle("dropped", utt.status === "dropped");
     card.querySelector(".live-utt-ko").textContent = utt.ko || "";
-    card.querySelector(".live-utt-en").textContent = utt.en || "…";
+    card.querySelector(".live-utt-en").textContent = utt.status === "review" ? tr("checkReference")
+      : utt.status === "skipped" ? tr("skipped") : utt.en || "…";
     const timeStr = new Date(utt.voicedAtMs || utt.startedAtMs || Date.now())
       .toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     card.querySelector(".live-utt-meta").textContent = utt.status === "dropped"
@@ -355,24 +418,51 @@ export function createLiveViewController({ bridge, apiJson, tr, showToast, getSe
     el.liveTranscriptScroll.scrollTop = el.liveTranscriptScroll.scrollHeight;
   }
 
+  function stopBoothAudio() {
+    boothRevision += 1;
+    if (boothSource) {
+      try { boothSource.stop(); } catch {}
+      boothSource = null;
+    }
+  }
+
+  async function routeBoothOutput(deviceId) {
+    if (!boothAudioCtx || boothAudioCtx.state === "closed") {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      boothAudioCtx = new AudioCtx();
+      currentBoothSinkId = "";
+    }
+    const targetSink = deviceId || "";
+    if (targetSink === currentBoothSinkId) return;
+    if (typeof boothAudioCtx.setSinkId !== "function") {
+      if (!targetSink) return;
+      throw new Error(tr("outputUnavailable"));
+    }
+    try {
+      await boothAudioCtx.setSinkId(targetSink);
+      currentBoothSinkId = targetSink;
+    } catch {
+      throw new Error(tr("outputUnavailable"));
+    }
+  }
+
   async function playBoothAudio(seq) {
     const s = getSettings();
-    if (!s?.liveBoothOutputEnabled) return;
+    if (!s?.liveBoothOutputEnabled || liveStatus?.mode !== "live") return;
+    const revision = boothRevision;
     boothPlayChain = boothPlayChain.then(async () => {
       try {
+        if (revision !== boothRevision) return;
         const res = await fetch(`/api/live/booth-audio/${seq}`);
         if (!res.ok) return;
         const buf = await res.arrayBuffer();
-        if (!boothAudioCtx || boothAudioCtx.state === "closed") {
-          const AudioCtx = window.AudioContext || window.webkitAudioContext;
-          boothAudioCtx = new AudioCtx();
-          if (typeof boothAudioCtx.setSinkId === "function" && s.liveBoothOutputDeviceId) {
-            await boothAudioCtx.setSinkId(s.liveBoothOutputDeviceId).catch(() => {});
-          }
-        }
+        if (revision !== boothRevision) return;
+        await routeBoothOutput(s.liveBoothOutputDeviceId);
         if (boothAudioCtx.state === "suspended") await boothAudioCtx.resume();
         const audioBuf = await boothAudioCtx.decodeAudioData(buf);
+        if (revision !== boothRevision) return;
         const src = boothAudioCtx.createBufferSource();
+        boothSource = src;
         src.buffer = audioBuf;
         src.connect(boothAudioCtx.destination);
         await new Promise((resolve) => {
@@ -380,7 +470,7 @@ export function createLiveViewController({ bridge, apiJson, tr, showToast, getSe
           src.start(0);
         });
       } catch (err) {
-        console.warn("[ShalomCast Live] FM playback warning:", err.message);
+        if (revision === boothRevision) showToast(err.message, true);
       }
     });
   }
@@ -411,16 +501,12 @@ export function createLiveViewController({ bridge, apiJson, tr, showToast, getSe
       if (data.seq) playBoothAudio(data.seq);
     });
     eventSource.addEventListener("clear", () => {
+      stopBoothAudio();
       el.liveTranscriptList.replaceChildren();
       uttCards.clear();
       el.liveTranscriptEmpty.hidden = false;
     });
-    eventSource.onerror = () => {
-      if (eventSource) {
-        eventSource.close();
-        eventSource = null;
-      }
-    };
+    // EventSource automatically reconnects after a transient disconnect.
   }
 
   let audioSendQueue = [];
@@ -431,11 +517,11 @@ export function createLiveViewController({ bridge, apiJson, tr, showToast, getSe
     audioSending = true;
     try {
       while (audioSendQueue.length > 0 && liveStatus?.mode === "live") {
-        const buf = audioSendQueue.shift();
+        const { buf, revision } = audioSendQueue.shift();
         try {
           await fetch("/api/live/audio", {
             method: "POST",
-            headers: { "Content-Type": "application/octet-stream" },
+            headers: { "Content-Type": "application/octet-stream", "X-Capture-Revision": String(revision) },
             body: buf,
           });
         } catch {}
@@ -447,7 +533,7 @@ export function createLiveViewController({ bridge, apiJson, tr, showToast, getSe
 
   async function startMicCapture() {
     stopMicCapture();
-    const deviceId = el.liveInputSelect.value || undefined;
+    const deviceId = el.liveInputSelect.value || getSettings()?.liveInputDeviceId || undefined;
     // Force AEC/NS/AGC off so mixer feeds stay clean and uncompressed.
     captureStream = await navigator.mediaDevices.getUserMedia({
       audio: {
@@ -459,21 +545,33 @@ export function createLiveViewController({ bridge, apiJson, tr, showToast, getSe
       },
       video: false,
     });
+    const stream = captureStream;
+    const track = stream.getAudioTracks()[0];
+    if (!track || track.readyState !== "live") throw new Error(tr("inputUnavailable"));
+    track.onended = async () => {
+      if (captureStream !== stream) return;
+      stopMicCapture();
+      showToast(tr("inputUnavailable"), true);
+      if (!starting) await stopBroadcast();
+    };
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     captureCtx = new AudioCtx();
     await captureCtx.audioWorklet.addModule("/pcm-worklet.js");
+    if (captureCtx?.state === "suspended") await captureCtx.resume();
+    if (captureStream !== stream || captureCtx.state !== "running") throw new Error(tr("inputUnavailable"));
     const source = captureCtx.createMediaStreamSource(captureStream);
     captureNode = new AudioWorkletNode(captureCtx, "pcm16-capture-processor");
     captureNode.port.onmessage = (ev) => {
-      const { pcm, rms } = ev.data || {};
+      const { pcm, rms, revision } = ev.data || {};
+      if (revision !== liveStatus?.modeRevision) return;
       if (rms !== undefined) {
         el.liveVuBar.style.width = `${Math.min(100, Math.round(rms * 420))}%`;
       }
-      if (pcm && liveStatus?.mode === "live") {
+      if (pcm && !starting && !liveStatus?.demoRunning && liveStatus?.mode === "live") {
         while (audioSendQueue.length >= 6) {
           audioSendQueue.shift();
         }
-        audioSendQueue.push(pcm.buffer);
+        audioSendQueue.push({ buf: pcm.buffer, revision });
         drainAudioSendQueue();
       }
     };
@@ -498,6 +596,18 @@ export function createLiveViewController({ bridge, apiJson, tr, showToast, getSe
     }
   }
 
+  async function stopBroadcast() {
+    stopMicCapture();
+    stopBoothAudio();
+    try {
+      const res = await apiJson("/api/live/stop", { method: "POST" });
+      applyStatus(res.live);
+    } catch (err) {
+      showToast(err.message, true);
+      await refreshStatus();
+    }
+  }
+
   async function refreshStatus() {
     try {
       const res = await apiJson("/api/live/status");
@@ -519,6 +629,9 @@ export function createLiveViewController({ bridge, apiJson, tr, showToast, getSe
       el.settingsLiveVoice.appendChild(opt);
     }
     el.settingsLiveVoice.value = s.liveVoice || "F1";
+    el.sttEngine.value = s.liveSttEngine || "moonshine";
+    el.corrections.value = s.liveCorrections || "";
+    updateSttSettings();
     el.settingsLiveChurchName.value = s.liveChurchName || "ShalomCast Live";
     el.settingsLivePublicUrl.value = s.livePublicUrl || "";
     el.settingsLiveTranslatorMode.value = s.liveTranslatorMode === "local-gemma" ? "local-gemma" : "cloud";
@@ -539,6 +652,8 @@ export function createLiveViewController({ bridge, apiJson, tr, showToast, getSe
 
   function collectSettingsUpdates() {
     const updates = {
+      liveSttEngine: el.sttEngine.value,
+      liveCorrections: el.corrections.value,
       liveChurchName: el.settingsLiveChurchName.value.trim() || "ShalomCast Live",
       livePublicUrl: el.settingsLivePublicUrl.value.trim(),
       liveTranslatorMode: el.settingsLiveTranslatorMode.value === "local-gemma" ? "local-gemma" : "cloud",
@@ -563,44 +678,66 @@ export function createLiveViewController({ bridge, apiJson, tr, showToast, getSe
     el.liveStatusPill.addEventListener("click", () => setTab("live"));
     el.liveRefreshDevicesButton.addEventListener("click", populateAudioDevices);
 
+    navigator.mediaDevices?.addEventListener?.("devicechange", populateAudioDevices);
+
+    async function saveDevice(updates) {
+      try {
+        await patchSettings(updates);
+      } catch (err) {
+        showToast(err.message, true);
+        await populateAudioDevices();
+      }
+    }
+
     el.liveInputSelect.addEventListener("change", () => {
       const opt = el.liveInputSelect.selectedOptions[0];
-      apiJson("/api/settings", {
-        method: "PUT",
-        body: JSON.stringify({
-          liveInputDeviceId: el.liveInputSelect.value,
-          liveInputDeviceLabel: opt ? opt.textContent : "",
-        }),
-      }).catch(() => {});
+      return saveDevice({
+        liveInputDeviceId: el.liveInputSelect.value,
+        liveInputDeviceLabel: el.liveInputSelect.value ? opt?.textContent || "" : "",
+      });
     });
 
     el.liveBoothOutputToggle.addEventListener("change", () => {
       const on = el.liveBoothOutputToggle.checked;
+      stopBoothAudio();
       el.liveBoothOutputSelect.hidden = !on;
-      apiJson("/api/settings", {
-        method: "PUT",
-        body: JSON.stringify({ liveBoothOutputEnabled: on }),
-      }).catch(() => {});
+      return saveDevice({ liveBoothOutputEnabled: on });
     });
 
     el.liveBoothOutputSelect.addEventListener("change", async () => {
       const devId = el.liveBoothOutputSelect.value;
-      apiJson("/api/settings", {
-        method: "PUT",
-        body: JSON.stringify({ liveBoothOutputDeviceId: devId }),
-      }).catch(() => {});
-      if (boothAudioCtx && typeof boothAudioCtx.setSinkId === "function") {
-        await boothAudioCtx.setSinkId(devId || "").catch(() => {});
+      stopBoothAudio();
+      try {
+        await routeBoothOutput(devId);
+        await saveDevice({ liveBoothOutputDeviceId: devId });
+      } catch (err) {
+        el.liveBoothOutputSelect.value = getSettings()?.liveBoothOutputDeviceId || "";
+        showToast(err.message, true);
       }
     });
 
     el.liveGoLiveButton.addEventListener("click", async () => {
+      if (starting || liveStatus?.mode === "live" || liveStatus?.mode === "paused") return;
+      starting = true;
+      el.liveGoLiveButton.disabled = el.liveInputSelect.disabled = el.liveDemoButton.disabled = true;
+      let requested = false;
       try {
-        const res = await apiJson("/api/live/start", { method: "POST" });
-        applyStatus(res.live);
         await startMicCapture();
+        if (activeTab !== "live") return stopMicCapture();
+        requested = true;
+        const res = await apiJson("/api/live/start", { method: "POST" });
+        if (!captureStream || activeTab !== "live") {
+          await stopBroadcast();
+          return;
+        }
+        applyStatus(res.live);
       } catch (err) {
+        stopMicCapture();
+        if (requested && !liveStatus?.demoRunning) await stopBroadcast();
         showToast(err.message, true);
+      } finally {
+        starting = false;
+        applyStatus(liveStatus || { mode: "idle" });
       }
     });
 
@@ -614,11 +751,7 @@ export function createLiveViewController({ bridge, apiJson, tr, showToast, getSe
       }
     });
 
-    el.liveStopButton.addEventListener("click", async () => {
-      stopMicCapture();
-      const res = await apiJson("/api/live/stop", { method: "POST" });
-      applyStatus(res.live);
-    });
+    el.liveStopButton.addEventListener("click", stopBroadcast);
 
     el.liveDemoButton.addEventListener("click", async () => {
       el.liveDemoButton.disabled = true;
@@ -630,7 +763,7 @@ export function createLiveViewController({ bridge, apiJson, tr, showToast, getSe
       } catch (err) {
         showToast(err.message, true);
       } finally {
-        el.liveDemoButton.disabled = false;
+        el.liveDemoButton.disabled = starting || (liveStatus?.mode !== "idle" && !liveStatus?.demoRunning);
       }
     });
 
@@ -674,15 +807,21 @@ export function createLiveViewController({ bridge, apiJson, tr, showToast, getSe
       }
     });
 
-    el.liveDownloadSttButton.addEventListener("click", async () => {
+    el.sttEngine.addEventListener("change", updateSttSettings);
+    el.installStt.addEventListener("click", () => installSpeech(el.sttEngine.value));
+    el.liveDownloadSttButton.addEventListener("click", () => installSpeech(liveStatus?.sttEngine));
+    async function installSpeech(engine) {
       try {
-        await apiJson("/api/live/download-stt", { method: "POST" });
+        connectEvents();
+        el.installStt.disabled = true;
+        await apiJson(engine === "whisper-turbo" ? "/api/live/download-whisper" : "/api/live/download-stt", { method: "POST" });
         showToast(tr("liveToastSttStarted"));
-        refreshStatus();
       } catch (err) {
         showToast(err.message, true);
+      } finally {
+        await refreshStatus();
       }
-    });
+    }
 
     el.liveOpenSettingsButton.addEventListener("click", () => {
       if (typeof onOpenSettings === "function") onOpenSettings();
@@ -775,7 +914,7 @@ export function createLiveViewController({ bridge, apiJson, tr, showToast, getSe
           await apiJson("/api/live/tunnel/stop", { method: "POST" });
         } else {
           if (!liveStatus?.hasTunnelToken || !liveStatus?.tunnel?.installed) {
-            if (typeof onOpenSettings === "function") onOpenSettings();
+            if (typeof onOpenSettings === "function") onOpenSettings("sharing");
             showToast(tr("liveToastCfNeedSetup"));
             requestAnimationFrame(() => {
               document.getElementById("settingsPublicSection")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -820,23 +959,22 @@ export function createLiveViewController({ bridge, apiJson, tr, showToast, getSe
     });
 
     el.settingsTestTranslateButton.addEventListener("click", async () => {
+      testing = true;
       el.settingsTestTranslateButton.disabled = true;
-      el.settingsTestTranslateResult.textContent = "Translating…";
+      el.settingsTestTranslateResult.textContent = tr("translating");
       try {
-        // Persist mode/tier selection first so test uses what the user selected.
-        await apiJson("/api/settings", {
-          method: "PUT",
-          body: JSON.stringify(collectSettingsUpdates()),
-        });
+        const settings = collectSettingsUpdates();
+        delete settings.cloudflareTunnelToken;
         const res = await apiJson("/api/live/test-translate", {
           method: "POST",
-          body: JSON.stringify({ text: "성도 여러분, 주일 예배에 오신 것을 환영합니다." }),
+          body: JSON.stringify({ text: el.translationSample.value, settings }),
         });
         el.settingsTestTranslateResult.textContent = `"${res.en}" (${res.elapsedMs}ms · ${res.model})`;
       } catch (err) {
         el.settingsTestTranslateResult.textContent = `Error: ${err.message}`;
       } finally {
-        el.settingsTestTranslateButton.disabled = false;
+        testing = false;
+        updateSttSettings();
       }
     });
 
@@ -852,11 +990,9 @@ export function createLiveViewController({ bridge, apiJson, tr, showToast, getSe
 
   async function pauseIfActiveForAnnouncements() {
     if (liveStatus?.mode === "live") {
-      try {
-        const res = await apiJson("/api/live/pause", { method: "POST" });
-        applyStatus(res.live);
-        showToast(tr("liveToastAutoPaused"));
-      } catch {}
+      const res = await apiJson("/api/live/pause", { method: "POST" });
+      applyStatus(res.live);
+      showToast(tr("liveToastAutoPaused"));
     }
   }
 

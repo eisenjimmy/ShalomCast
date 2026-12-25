@@ -8,9 +8,16 @@ const VAD_FRAME = 512; // 32 ms @ 16 kHz
 const VAD_CONTEXT = 64;
 const PRE_ROLL_SAMPLES = Math.floor(SAMPLE_RATE * 0.18);
 const MIN_SPEECH_SAMPLES = Math.floor(SAMPLE_RATE * 0.45);
-const SILENCE_HANG_MS = 550;
-const SOFT_CUT_MS = 5500;
-const HARD_CAP_MS = 8500;
+const SILENCE_HANG_MS = 720;
+const SOFT_CUT_MS = 6000;
+const HARD_CAP_MS = 9500;
+
+let engine = "moonshine";
+let queuedSpeech = 0;
+export function shouldEndSpeech(durationMs, silenceMs) {
+  return durationMs >= HARD_CAP_MS || silenceMs >= SILENCE_HANG_MS ||
+    (durationMs >= SOFT_CUT_MS && silenceMs >= 250);
+}
 
 let vadSession = null;
 let encoderSession = null;
@@ -50,7 +57,7 @@ export function decodeSentencePieceTokens(tokenIds, tokenTable, eosId = 2, bosId
   const byteBuf = [];
   const flushBytes = () => {
     if (byteBuf.length > 0) {
-      merged.push(Buffer.from(byteBuf).toString("utf8"));
+      merged.push(new TextDecoder().decode(Uint8Array.from(byteBuf), { stream: true }));
       byteBuf.length = 0;
     }
   };
@@ -64,7 +71,18 @@ export function decodeSentencePieceTokens(tokenIds, tokenTable, eosId = 2, bosId
     }
   }
   flushBytes();
-  return merged.join("").replace(/^ /, "").trim();
+  return merged.join("").replaceAll("\uFFFD", "").replace(/\s+/g, " ").trim();
+}
+
+// Keep complete repetitions, including an intentional repeated prayer.
+export function trimTruncatedRepeat(text) {
+  const match = /(?:^|[.!?]\s+)([^.!?]+)[.!?]\s+([^.!?]+)$/u.exec(text);
+  if (!match) return text;
+  const [, previous, tail] = match;
+  if (tail.length < 4 && !(/^[가-힣]{2,3}$/.test(tail) && previous.startsWith(tail + " "))) return text;
+  if (tail.length >= previous.length || /\d/.test(tail) ||
+      !previous.toLowerCase().startsWith(tail.toLowerCase())) return text;
+  return text.slice(0, -tail.length).trimEnd();
 }
 
 function buildTokenTable(tokenizerPath) {
@@ -90,7 +108,10 @@ function buildTokenTable(tokenizerPath) {
   return map;
 }
 
+let generation = 0;
+
 function resetVadState() {
+  generation += 1;
   vadState = new ort.Tensor("float32", new Float32Array(2 * 1 * 128), [2, 1, 128]);
   vadContext = new Float32Array(VAD_CONTEXT);
   frameRemainder = new Float32Array(0);
@@ -188,8 +209,9 @@ function argmaxRow(data, rowOffset, vocabSize, bannedIds = null) {
   return bestIdx;
 }
 
-async function initModels(modelDir) {
-  if (initialized && currentModelDir === modelDir) return;
+async function initModels(modelDir, requestedEngine) {
+  if (initialized && currentModelDir === modelDir && requestedEngine === engine) return;
+  engine = requestedEngine;
   const sessionOpts = {
     executionProviders: ["cpu"],
     graphOptimizationLevel: "all",
@@ -198,6 +220,14 @@ async function initModels(modelDir) {
   };
 
   const vadPath = path.join(modelDir, "silero-vad", "model.onnx");
+  vadSession = await ort.InferenceSession.create(vadPath, sessionOpts);
+  srTensor = new ort.Tensor("int64", BigInt64Array.from([16000n]), [1]);
+  currentModelDir = modelDir;
+  resetVadState();
+  if (engine === "whisper-turbo") {
+    initialized = true;
+    return;
+  }
   const encPath = path.join(modelDir, "moonshine-base-ko", "encoder_model_quantized.onnx");
   const decPath = path.join(modelDir, "moonshine-base-ko", "decoder_model_merged_quantized.onnx");
   const cfgPath = path.join(modelDir, "moonshine-base-ko", "config.json");
@@ -212,17 +242,10 @@ async function initModels(modelDir) {
     }
   }
 
-  const [v, e, d] = await Promise.all([
-    ort.InferenceSession.create(vadPath, sessionOpts),
+  [encoderSession, decoderSession] = await Promise.all([
     ort.InferenceSession.create(encPath, sessionOpts),
     ort.InferenceSession.create(decPath, sessionOpts),
   ]);
-  vadSession = v;
-  encoderSession = e;
-  decoderSession = d;
-  srTensor = new ort.Tensor("int64", BigInt64Array.from([16000n]), [1]);
-  currentModelDir = modelDir;
-  resetVadState();
   initialized = true;
 }
 
@@ -294,7 +317,8 @@ async function transcribePcm(audioFloat32) {
   }
 
   const text = decodeSentencePieceTokens(generated, idToToken, eosId, bosId);
-  return isHallucinatedTranscript(text) ? "" : text;
+  if (isHallucinatedTranscript(text)) return "";
+  return trimTruncatedRepeat(text);
 }
 
 function enqueueTranscribe(pcm, startMs, endMs) {
@@ -305,12 +329,25 @@ function enqueueTranscribe(pcm, startMs, endMs) {
   const rms = Math.sqrt(sumSq / Math.max(1, pcm.length));
   if (rms < 0.0035) return;
 
+  if (engine === "whisper-turbo") {
+    parentPort.postMessage({ type: "speech_segment", pcm, startedAtMs: startMs,
+      endedAtMs: endMs, durationSec: pcm.length / SAMPLE_RATE }, [pcm.buffer]);
+    return;
+  }
+  if (queuedSpeech >= 4) {
+    parentPort.postMessage({ type: "error", message: "Recognition overloaded. Skipped a speech segment." });
+    return;
+  }
+  queuedSpeech += 1;
+  const current = generation;
   sttChain = sttChain.then(async () => {
+    queuedSpeech -= 1;
+    if (generation !== current) return;
     const startedAt = Date.now();
     try {
       const ko = await transcribePcm(pcm);
       const sttMs = Date.now() - startedAt;
-      if (!isHallucinatedTranscript(ko)) {
+      if (current === generation && !isHallucinatedTranscript(ko)) {
         parentPort.postMessage({
           type: "transcript",
           ko: ko.trim(),
@@ -321,6 +358,7 @@ function enqueueTranscribe(pcm, startMs, endMs) {
         });
       }
     } catch (err) {
+      if (current !== generation) return;
       parentPort.postMessage({ type: "error", message: `STT error: ${err.message}` });
     }
   });
@@ -362,12 +400,14 @@ async function processAudioChunk(int16Chunk) {
     }
 
     if (!inSpeech) {
-      pushPreRoll(frame);
-      if (prob >= 0.5) {
+      if (prob < 0.5) pushPreRoll(frame);
+      else {
         inSpeech = true;
         speechStartMs = now;
         silenceMs = 0;
         const pre = readPreRoll();
+        preRollWrite = 0;
+        preRollFilled = false;
         speechChunks = [pre, new Float32Array(frame)];
         speechSamples = pre.length + frame.length;
       }
@@ -378,11 +418,7 @@ async function processAudioChunk(int16Chunk) {
       else silenceMs = 0;
 
       const durMs = (speechSamples / SAMPLE_RATE) * 1000;
-      const shouldEmitSilence = silenceMs >= SILENCE_HANG_MS;
-      const shouldSoftCut = durMs >= SOFT_CUT_MS && prob < 0.35;
-      const shouldHardCut = durMs >= HARD_CAP_MS;
-
-      if (shouldEmitSilence || shouldSoftCut || shouldHardCut) {
+      if (shouldEndSpeech(durMs, silenceMs)) {
         if (speechSamples >= MIN_SPEECH_SAMPLES) {
           const pcm = concatSpeechChunks(speechChunks, speechSamples);
           enqueueTranscribe(pcm, speechStartMs, now);
@@ -402,7 +438,8 @@ if (parentPort) {
     const { id, type } = msg || {};
     try {
       if (type === "init") {
-        await initModels(msg.modelDir);
+        audioChain = initModels(msg.modelDir, msg.engine || "moonshine");
+        await audioChain;
         parentPort.postMessage({ id, ok: true });
         return;
       }
@@ -428,7 +465,10 @@ if (parentPort) {
         return;
       }
       if (type === "dispose") {
+        await audioChain.catch(() => {});
         initialized = false;
+        generation += 1;
+        await sttChain.catch(() => {});
         for (const s of [vadSession, encoderSession, decoderSession]) {
           if (s && typeof s.release === "function") await s.release().catch(() => {});
         }
@@ -440,6 +480,8 @@ if (parentPort) {
     } catch (err) {
       if (id !== undefined) parentPort.postMessage({ id, ok: false, error: err.message });
       else parentPort.postMessage({ type: "error", message: err.message });
+    } finally {
+      if (type === "dispose") parentPort.close();
     }
   });
 }

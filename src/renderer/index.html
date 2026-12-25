@@ -191,11 +191,6 @@
                   <span id="rangeChipText"></span>
                   <button id="clearRangeButton" type="button" data-i18n-title="clearRangeTitle" title="시작/종료 구간 해제">&times;</button>
                 </div>
-                <div class="segmented" role="tablist" aria-label="View mode">
-                  <button data-view="split" class="active" type="button" data-i18n="viewSplit">나란히</button>
-                  <button data-view="edit" type="button" data-i18n="viewEdit">편집</button>
-                  <button data-view="prompter" type="button" data-i18n="viewPrompter">프롬프터</button>
-                </div>
                 <div class="font-controls">
                   <button id="fontDownButton" class="chrome-button" type="button" data-i18n-title="fontDownTitle" title="글자 작게">A-</button>
                   <button id="fontUpButton" class="chrome-button" type="button" data-i18n-title="fontUpTitle" title="글자 크게">A+</button>
@@ -206,21 +201,14 @@
             <button class="rail-arrow rail-next" type="button" data-i18n-title="scrollRightTitle" title="오른쪽으로 스크롤" aria-label="Scroll right" hidden><span aria-hidden="true"><svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg></span></button>
           </div>
 
-          <div id="stagePanes" class="stage-panes view-split">
-            <section class="pane editor-pane">
-              <textarea
-                id="scriptTextarea"
-                spellcheck="false"
-                data-i18n-placeholder="editorPlaceholder"
-                placeholder="여기에 광고 원고를 입력하세요…"
-              ></textarea>
-            </section>
-
-            <section class="pane prompter-pane">
-              <div id="prompterScroll" class="prompter-scroll">
-                <div id="prompterContent" class="prompter-content"></div>
-              </div>
-            </section>
+          <div id="prompterScroll" class="prompter-scroll">
+            <div id="prompterContent" class="prompter-content" aria-hidden="true"></div>
+            <textarea id="scriptTextarea" spellcheck="false" aria-label="광고 원고"
+              data-i18n-placeholder="editorPlaceholder" placeholder="여기에 광고 원고를 입력하세요…"></textarea>
+          </div>
+          <div class="reading-info">
+            <button id="playSelection" class="chrome-button tonal" data-i18n="playSelection" type="button" hidden>선택한 부분 재생</button>
+            <span id="prompterHint"></span>
           </div>
         </section>
       </section>
@@ -330,17 +318,18 @@
         <button id="aboutButton" class="link-button" type="button" data-i18n="about">정보</button>
       </footer>
 
-      <section id="settingsModal" class="modal-backdrop no-drag" hidden aria-labelledby="settingsTitle">
+      <section id="settingsModal" role="dialog" aria-modal="true" class="modal-backdrop no-drag" hidden aria-labelledby="settingsTitle">
         <div class="modal-card">
           <button id="settingsCloseButton" class="chrome-button bordered modal-close" type="button" data-i18n="close">닫기</button>
-          <p class="modal-kicker" data-i18n="settingsKicker">설정</p>
+
           <h1 id="settingsTitle" data-i18n="settingsTitle">환경 설정</h1>
 
           <div class="segmented modal-tabs" role="tablist" aria-label="Settings sections">
             <button id="settingsTabBtnAnnouncements" class="active" type="button" data-settings-tab="announcements" data-i18n="tabAnnouncements">광고 방송</button>
             <button id="settingsTabBtnLive" type="button" data-settings-tab="live" data-i18n="tabLive">실시간 통역</button>
+            <button id="settingsTabBtnSharing" type="button" data-settings-tab="sharing" data-i18n="sharing">외부 접속</button>
           </div>
-
+          <div class="settings-scroll">
           <div id="settingsTabAnnouncements" class="settings-tab-panel">
             <div class="settings-section">
               <div class="section-head">
@@ -417,11 +406,10 @@
               </label>
             </div>
 
-            <div class="settings-section">
-              <h2 data-i18n="dictHeading">발음 사전</h2>
+            <details class="dictionary"><summary data-i18n="dictHeading">발음 사전</summary>
               <p class="muted-text"><span data-i18n="dictDescPrefix">화면 글자는 바뀌지 않고 읽을 때만 적용됩니다. 한 줄에 </span><code>원문=읽을발음</code><span data-i18n="dictDescSuffix"> 형식으로 입력하세요.</span></p>
               <textarea id="settingsPronunciationMap" class="dict-textarea" rows="4" spellcheck="false" placeholder="QT=큐티&#10;EM=이엠&#10;KM=케이엠"></textarea>
-            </div>
+            </details>
           </div>
 
           <div id="settingsTabLive" class="settings-tab-panel" hidden>
@@ -430,7 +418,7 @@
               <div class="settings-grid">
                 <label class="settings-field">
                   <span data-i18n="liveChurchName">교회 표시 이름</span>
-                  <input id="settingsLiveChurchName" type="text" placeholder="Yale Church Live">
+                  <input id="settingsLiveChurchName" type="text" placeholder="ShalomCast Live">
                 </label>
                 <label class="settings-field">
                   <span data-i18n="liveVoiceLabel">영어 동시통역 목소리</span>
@@ -440,9 +428,22 @@
             </div>
 
             <div class="settings-section">
-              <h2 data-i18n="liveTranslatorModeLabel">번역 방식</h2>
+              <h2 id="recognitionLabel" data-i18n="recognition">한국어 음성 인식</h2>
+              <div class="inline-row">
+                <select id="sttEngine" aria-labelledby="recognitionLabel" aria-describedby="sttHelp">
+                  <option value="moonshine" data-i18n="sttFast"></option>
+                  <option value="whisper-turbo" data-i18n="sttAccurate"></option>
+                </select>
+                <span id="sttBadge" class="status-pill"></span>
+                <button id="installStt" class="secondary-button" type="button" data-i18n="install"></button>
+              </div>
+              <p class="muted-text" id="sttHelp" role="status"></p>
+              <progress id="sttProgress" hidden></progress>
+            </div>
+            <div class="settings-section">
+              <h2 id="translatorModeLabel" data-i18n="liveTranslatorModeLabel">번역 방식</h2>
               <label class="settings-field">
-                <select id="settingsLiveTranslatorMode">
+                <select id="settingsLiveTranslatorMode" aria-labelledby="translatorModeLabel">
                   <option value="local-gemma" data-i18n="liveModeLocalGemma">컴퓨터 내장 번역 (무료·오프라인)</option>
                   <option value="cloud" data-i18n="liveModeCloud">클라우드 번역 (API)</option>
                 </select>
@@ -487,17 +488,25 @@
                 </details>
               </div>
 
+              <details><summary data-i18n="liveTestTranslate"></summary>
               <div class="inline-row">
+                <input type="text" id="translationSample" aria-label="한국어" value="성도 여러분, 주일 예배에 오신 것을 환영합니다.">
                 <button id="settingsTestTranslateButton" class="chrome-button bordered" type="button" data-i18n="liveTestTranslate">번역 테스트</button>
-                <span id="settingsTestTranslateResult" class="muted-text" style="margin: 0;"></span>
               </div>
-
+                <span id="settingsTestTranslateResult" class="muted-text" style="margin: 0;"></span>
+              </details>
+              <details><summary data-i18n="terms"></summary>
               <label class="settings-field">
                 <span data-i18n="liveGlossaryLabel">교회·성경 용어집 (원문=English)</span>
                 <textarea id="settingsLiveGlossary" class="dict-textarea" rows="3" spellcheck="false" placeholder="대강절=Advent&#10;권사님=Senior Deaconess&#10;장로님=Elder"></textarea>
               </label>
+              <label class="settings-field"><span data-i18n="corrections"></span>
+                <textarea id="corrections" class="dict-textarea" rows="2" placeholder="상도 여러분=성도 여러분"></textarea>
+              </label></details>
             </div>
-
+          </div>
+          <div id="settingsTabSharing" class="settings-tab-panel" hidden>
+            <p class="muted-text" data-i18n="sharingHelp"></p>
             <div id="settingsPublicSection" class="settings-section">
               <div class="section-head">
                 <h2 data-i18n="livePublicSectionHeading">외부 접속 / 주보 QR (Cloudflare)</h2>
@@ -505,7 +514,7 @@
               </div>
               <label class="settings-field">
                 <span data-i18n="livePublicUrl">고정 웹 주소 (주보 QR용)</span>
-                <input id="settingsLivePublicUrl" type="url" placeholder="https://live.yalechurch.org">
+                <input id="settingsLivePublicUrl" type="url" placeholder="https://live.example.org">
               </label>
               <label class="settings-field">
                 <span><span data-i18n="liveTunnelToken">연결 토큰 (안전 저장)</span> · <strong id="settingsTunnelTokenState" class="mono-dim"></strong></span>
@@ -522,6 +531,7 @@
             </div>
           </div>
 
+          </div>
           <div class="modal-actions">
             <span id="settingsMessage" class="settings-message"></span>
             <button id="settingsSaveButton" class="primary-button" type="button" data-i18n="saveSettings">설정 저장</button>

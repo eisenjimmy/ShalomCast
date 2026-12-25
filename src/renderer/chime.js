@@ -52,10 +52,12 @@ function scheduleBellNote(ctx, destination, freq, startTime, duration, peakGain)
 
 export class ChimePlayer {
   constructor() {
+    this.revision = 0;
     this.activeCleanup = null;
   }
 
   stop() {
+    this.revision += 1;
     if (this.activeCleanup) {
       const cleanup = this.activeCleanup;
       this.activeCleanup = null;
@@ -120,12 +122,13 @@ export class ChimePlayer {
   }
 
   async playCustom(ctx, destination, kind, volume = 0.65) {
-    this.stop();
+    const revision = this.revision;
     const res = await fetch(`/api/chime-file?kind=${encodeURIComponent(kind)}&t=${Date.now()}`);
     if (!res.ok) throw new Error("Custom chime file could not be loaded.");
     const arrayBuffer = await res.arrayBuffer();
     const audioBuffer = await ctx.decodeAudioData(arrayBuffer.slice(0));
 
+    if (revision !== this.revision) return;
     const source = ctx.createBufferSource();
     source.buffer = audioBuffer;
     const gain = ctx.createGain();
@@ -166,10 +169,13 @@ export class ChimePlayer {
   async play(ctx, destination, presetId, kind, volume = 0.65) {
     if (!presetId || presetId === "off") return;
     if (presetId === "custom") {
+      this.stop();
+      const revision = this.revision;
       try {
         await this.playCustom(ctx, destination, kind, volume);
         return;
       } catch (err) {
+        if (revision !== this.revision) return;
         console.warn("[ShalomCast] Custom chime failed, using preset:", err.message);
         await this.playPreset(ctx, destination, kind === "outro" ? "bell-outro" : "bell-intro", volume);
         return;

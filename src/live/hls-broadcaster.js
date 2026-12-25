@@ -148,7 +148,7 @@ export class HlsBroadcaster {
     this.encoder = new lamejs.Mp3Encoder(1, TARGET_SAMPLE_RATE, MP3_BITRATE_KBPS);
     this.running = false;
     this.timer = null;
-    this.nextSeq = 0;
+    this.nextSeq = Math.floor(Date.now() / 1000);
     this.totalSamplesEmitted = 0;
     this.segments = []; // [{ seq, buffer, mp3Body, createdAt }]
     this.pcmChunks = []; // Int16Array queue
@@ -169,12 +169,10 @@ export class HlsBroadcaster {
     if (this.running) return;
     this.running = true;
     this.startedAt = Date.now();
-    this.nextSeq = 0;
-    this.totalSamplesEmitted = 0;
     this.segments = [];
     this.currentSegParts = [];
     this.currentSegFrames = 0;
-    this.currentSegStartSamples = 0;
+    this.currentSegStartSamples = this.totalSamplesEmitted;
     this.recentMp3Ticks = [];
     // Seed 3 initial segments immediately so iOS Safari can start playing without stalling.
     this._emitFullSegment();
@@ -207,6 +205,12 @@ export class HlsBroadcaster {
   }
 
   clearQueue() {
+    // Discard encoder lookahead as well as unplayed PCM and priming audio.
+    this.encoder = new lamejs.Mp3Encoder(1, TARGET_SAMPLE_RATE, MP3_BITRATE_KBPS);
+    this.recentMp3Ticks = [];
+    this.currentSegParts = [];
+    this.currentSegFrames = 0;
+    this.currentSegStartSamples = this.totalSamplesEmitted;
     this.pcmChunks = [];
     this.pcmQueuedSamples = 0;
   }

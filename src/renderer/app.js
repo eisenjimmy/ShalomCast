@@ -1,6 +1,7 @@
 import {
   estimateScriptDurationSec,
   formatDurationClock,
+  findPositionForCharOffset,
   parseScriptToSegments,
   sliceSegmentTokens,
 } from "./segments.js";
@@ -72,13 +73,11 @@ const el = {
   rangeChip: document.getElementById("rangeChip"),
   rangeChipText: document.getElementById("rangeChipText"),
   clearRangeButton: document.getElementById("clearRangeButton"),
-  viewButtons: Array.from(document.querySelectorAll(".segmented button[data-view]")),
   fontDownButton: document.getElementById("fontDownButton"),
   fontUpButton: document.getElementById("fontUpButton"),
   exportScriptButton: document.getElementById("exportScriptButton"),
 
-  stagePanes: document.getElementById("stagePanes"),
-  editorStats: document.getElementById("editorStats"),
+  playSelection: document.getElementById("playSelection"),
   scriptTextarea: document.getElementById("scriptTextarea"),
   prompterHint: document.getElementById("prompterHint"),
   prompterScroll: document.getElementById("prompterScroll"),
@@ -133,10 +132,8 @@ const state = {
   scripts: [],
   activeScriptId: null,
   parsed: { paragraphs: [], segments: [] },
-  saveTimer: null,
   statusPollTimer: null,
   toastTimer: null,
-  viewMode: "split",
   searchQuery: "",
   uiLocale: "ko",
   hintKey: "hintReady",
@@ -177,6 +174,7 @@ function setSaveState(key) {
 function applyUiLocale(locale) {
   state.uiLocale = locale === "en" ? "en" : "ko";
   document.documentElement.lang = state.uiLocale;
+  el.scriptTextarea.setAttribute("aria-label", tr("editorPlaceholder"));
   el.uiLangButton.textContent = state.uiLocale === "ko" ? "한 / EN" : "EN / 한";
 
   for (const node of document.querySelectorAll("[data-i18n]")) {
@@ -196,14 +194,6 @@ function applyUiLocale(locale) {
   populateOutputDevices();
   renderScriptsList();
   renderMarkers();
-  const raw = el.scriptTextarea.value;
-  if (el.editorStats) {
-    el.editorStats.textContent = tr("editorStats", { chars: raw.length.toLocaleString(), segs: state.parsed.segments.length });
-  }
-  if (!state.parsed.paragraphs.length) {
-    const emptyEl = el.prompterContent.querySelector(".prompter-empty");
-    if (emptyEl) emptyEl.textContent = tr("prompterEmpty");
-  }
   player.updateTransportUi();
   refreshScrollRails();
 }
@@ -304,7 +294,7 @@ function buildStudioRoomImpulse(ctx, decaySec = 0.42) {
 
 class AnnouncerPlayer {
   constructor() {
-    this.mode = "idle"; // idle | chime | playing | paused
+    this.mode = "idle"; // idle | preparing | chime | playing | paused
     this.audioCtx = null;
     this.voiceInputNode = null;
     this.lowFilter = null;
@@ -317,6 +307,7 @@ class AnnouncerPlayer {
     this.levelData = null;
 
     this.runId = 0;
+    this.playTicket = 0;
     this.queue = []; // array of playback items
     this.currentIdx = -1; // index into this.queue
     this.bufferCache = new Map(); // queue index -> { audioBuffer, durationSec, speechStartSec, speechEndSec, synthSpeed, tokens }
@@ -337,7 +328,7 @@ class AnnouncerPlayer {
     this.levelRafId = null;
   }
 
-  async ensureAudioContext() {
+  async ensureAudioContext(deviceId = state.settings?.outputDeviceId || "") {
     if (!this.audioCtx || this.audioCtx.state === "closed") {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       this.audioCtx = new AudioCtx();
@@ -391,11 +382,9 @@ class AnnouncerPlayer {
       this.voiceGainNode.connect(this.gainNode);
 
       this.applyVoiceDsp(state.settings);
-      const savedSink = String(state.settings?.outputDeviceId || "");
-      if (savedSink) {
-        await this.applyOutputDevice(savedSink);
-      }
+      this.currentSinkId = "";
     }
+    if (deviceId !== this.currentSinkId) await this.applyOutputDevice(deviceId);
     if (this.audioCtx.state !== "running") {
       await this.audioCtx.resume();
     }
@@ -427,20 +416,12 @@ class AnnouncerPlayer {
   }
 
   async applyOutputDevice(deviceId) {
-    if (!this.audioCtx || typeof this.audioCtx.setSinkId !== "function") return;
-    const nextId = String(deviceId || "");
-    if (!nextId && !this.currentSinkId) return;
+    if (!this.audioCtx?.setSinkId) throw new Error(tr("outputUnavailable"));
     try {
-      await this.audioCtx.setSinkId(nextId);
-      this.currentSinkId = nextId;
-    } catch (err) {
-      console.warn("[ShalomCast] setSinkId failed, falling back to default:", err.message);
-      try {
-        await this.audioCtx.setSinkId("");
-        this.currentSinkId = "";
-      } catch {
-        // Ignore fallback error.
-      }
+      await this.audioCtx.setSinkId(deviceId);
+      this.currentSinkId = deviceId;
+    } catch {
+      throw new Error(tr("outputUnavailable"));
     }
   }
 
@@ -497,9 +478,45 @@ class AnnouncerPlayer {
     return items;
   }
 
+  refreshUpcoming() {
+    if (this.mode === "idle") return;
+    const idx = this.currentIdx;
+    const item = this.queue[idx];
+    const next = this.buildQueue(this.rangeStart, this.rangeEnd);
+    // Keep already playing audio only when its position and text are unchanged.
+    if (!item || !next[idx] || this.queue.slice(0, idx + 1).some((old, i) =>
+      old.text !== next[i].text || old.segmentIndex !== next[i].segmentIndex ||
+      old.tokens[0].charStart !== next[i].tokens[0].charStart)) {
+      this.stop();
+      setPrompterHint("hintEditStopped");
+      return;
+    }
+    for (let i = idx + 1; i < this.queue.length; i++) {
+      if (next[i]?.text === this.queue[i].text && next[i].segmentIndex === this.queue[i].segmentIndex &&
+          next[i].tokens[0].charStart === this.queue[i].tokens[0].charStart && next[i].isParagraphEnd === this.queue[i].isParagraphEnd) {
+        next[i] = this.queue[i];
+        continue;
+      }
+      this.queue[i].controller?.abort();
+      this.inFlight.delete(i);
+      this.bufferCache.delete(i);
+    }
+    this.queue = this.queue.slice(0, idx + 1).concat(next.slice(idx + 1));
+    for (let i = 0; i < idx; i++) markSentenceSpoken(this.queue[i].segmentIndex);
+    if (this.inGap) markSentenceSpoken(item.segmentIndex);
+    else highlightActiveSentence(item.segmentIndex);
+    clearTimeout(this.editTimer);
+    const runId = this.runId;
+    this.editTimer = setTimeout(() => {
+      if (runId === this.runId) this.prefetchFrom(idx + 1, runId);
+    }, 260);
+    this.updateFooterStats();
+  }
+
   async synthesizeItem(item, runId) {
     const speed = Number(state.settings?.speed || 1.0);
     const controller = new AbortController();
+    item.controller = controller;
     this.abortControllers.add(controller);
 
     try {
@@ -550,7 +567,7 @@ class AnnouncerPlayer {
       if (item?.isPause) continue;
       const p = this.synthesizeItem(item, runId)
         .then((result) => {
-          if (result && runId === this.runId) {
+          if (result && runId === this.runId && this.queue[i] === item) {
             this.bufferCache.set(i, result);
             this.updateFooterStats();
           }
@@ -563,7 +580,7 @@ class AnnouncerPlayer {
           return null;
         })
         .finally(() => {
-          if (runId === this.runId) {
+          if (this.inFlight.get(i) === p) {
             this.inFlight.delete(i);
             this.updateFooterStats();
           }
@@ -591,31 +608,34 @@ class AnnouncerPlayer {
     return direct;
   }
 
-  async start(startPos = null, endPos = null, options = {}) {
+  async start(startPos = null, endPos = state.endPos, options = {}) {
     if (!state.parsed.segments.length) {
       showToast(tr("toastNoScript"), true);
       return;
     }
-    await this.ensureAudioContext().catch(() => {});
-    if (liveView) await liveView.pauseIfActiveForAnnouncements();
 
     this.stop({ keepHighlights: false });
     const runId = this.runId;
     const effectiveStart = startPos || state.startPos || { segmentIndex: 0, tokenIndex: 0 };
-    const effectiveEnd = endPos !== undefined ? endPos : state.endPos;
 
-    this.queue = this.buildQueue(effectiveStart, effectiveEnd);
+    this.rangeStart = effectiveStart;
+    this.rangeEnd = endPos;
+    this.queue = this.buildQueue(effectiveStart, endPos);
     if (!this.queue.length) {
       showToast(tr("toastNoText"), true);
       return;
     }
 
     this.currentIdx = 0;
-    this.mode = "playing";
+    this.mode = "preparing";
     this.updateTransportUi();
 
     try {
       const ctx = await this.ensureAudioContext();
+      if (runId !== this.runId) return;
+      if (liveView) await liveView.pauseIfActiveForAnnouncements();
+      if (runId !== this.runId) return;
+      this.mode = "playing";
       this.startLevelMeter();
 
       // Begin synthesizing first sentences immediately even while intro chime rings!
@@ -647,6 +667,17 @@ class AnnouncerPlayer {
 
   async playQueueIndex(queueIdx, offsetSec = 0, runId = this.runId) {
     if (runId !== this.runId) return;
+    const ticket = ++this.playTicket;
+    try {
+      await this.playSegment(queueIdx, offsetSec, runId, ticket);
+    } catch (err) {
+      if (runId !== this.runId || ticket !== this.playTicket) return;
+      this.stop();
+      showToast(tr("toastPlayError", { msg: err.message }), true);
+    }
+  }
+
+  async playSegment(queueIdx, offsetSec, runId, ticket) {
     if (queueIdx >= this.queue.length) {
       // Finished script -> play outro chime if enabled
       if (state.settings?.chimeEnabled && state.settings?.chimeOutro !== "off") {
@@ -654,6 +685,7 @@ class AnnouncerPlayer {
         setPrompterHint("hintOutroChime");
         this.updateTransportUi();
         const ctx = await this.ensureAudioContext();
+        if (runId !== this.runId) return;
         await chimePlayer.play(ctx, this.gainNode, state.settings.chimeOutro, "outro", state.settings.chimeVolume);
         if (runId !== this.runId) return;
       }
@@ -663,6 +695,10 @@ class AnnouncerPlayer {
       return;
     }
 
+    this.mode = "playing";
+    this.updateTransportUi();
+    this.activeItem = null;
+    this.pausedOffsetSec = offsetSec;
     this.currentIdx = queueIdx;
     this.inGap = false;
     const item = this.queue[queueIdx];
@@ -689,7 +725,7 @@ class AnnouncerPlayer {
     setPrompterHint("hintPreparing", { cur: queueIdx + 1, total: this.queue.length });
     this.prefetchFrom(queueIdx + 1, runId);
     const data = await this.getBufferFor(queueIdx, runId);
-    if (runId !== this.runId) return;
+    if (runId !== this.runId || ticket !== this.playTicket) return;
     if (!data) {
       this.stop();
       showToast(tr("toastSynthFailed"), true);
@@ -697,6 +733,7 @@ class AnnouncerPlayer {
     }
 
     const ctx = await this.ensureAudioContext();
+    if (runId !== this.runId || ticket !== this.playTicket) return;
     const safeOffset = Math.max(0, Math.min(data.durationSec - 0.02, offsetSec));
     // Speed & pause are locked during playback so every segment plays natively at 1.0x without pitch/rate jumps.
     const rate = 1.0;
@@ -768,16 +805,18 @@ class AnnouncerPlayer {
   }
 
   pause() {
-    if (this.mode !== "playing" && this.mode !== "chime") return;
-    if (this.mode === "chime") {
+    if (this.mode === "chime" || this.mode === "preparing") {
       this.stop();
       return;
     }
+    if (this.mode !== "playing") return;
     clearTimeout(this.pauseTimer);
     this.stopHighlightLoop();
-    this.pausedOffsetSec = this.inGap ? 0 : this.currentPlaybackOffsetSec();
+    this.playTicket += 1;
+    if (this.activeSource) this.pausedOffsetSec = this.currentPlaybackOffsetSec();
     if (this.inGap) {
-      this.currentIdx = Math.min(this.queue.length - 1, this.currentIdx + 1);
+      this.pausedOffsetSec = 0;
+      this.currentIdx += 1;
       this.inGap = false;
     }
     if (this.activeSource) {
@@ -802,7 +841,7 @@ class AnnouncerPlayer {
   }
 
   togglePlayPause() {
-    if (this.mode === "playing" || this.mode === "chime") {
+    if (this.mode === "playing" || this.mode === "chime" || this.mode === "preparing") {
       this.pause();
     } else if (this.mode === "paused") {
       this.resume();
@@ -819,6 +858,7 @@ class AnnouncerPlayer {
       setStartMarker({ segmentIndex: nextSeg, tokenIndex: 0 });
       return;
     }
+    if (this.mode === "chime" || this.mode === "preparing") return;
     const targetQueueIdx = Math.max(0, Math.min(this.queue.length - 1, this.currentIdx + delta));
     clearTimeout(this.pauseTimer);
     this.stopHighlightLoop();
@@ -832,6 +872,12 @@ class AnnouncerPlayer {
         // Ignore.
       }
     }
+    if (this.mode === "paused") {
+      this.currentIdx = targetQueueIdx;
+      this.pausedOffsetSec = 0;
+      this.updateFooterStats();
+      return;
+    }
     this.playQueueIndex(targetQueueIdx, 0, this.runId);
   }
 
@@ -839,6 +885,10 @@ class AnnouncerPlayer {
     this.runId += 1;
     clearTimeout(this.pauseTimer);
     chimePlayer.stop();
+    if (this.previewSource) {
+      try { this.previewSource.stop(); } catch {}
+      this.previewSource = null;
+    }
     this.stopHighlightLoop();
 
     for (const controller of this.abortControllers) {
@@ -896,7 +946,9 @@ class AnnouncerPlayer {
       }
       if (matchedLocalIdx >= 0) {
         const globalTokIdx = item.tokenOffset + matchedLocalIdx;
-        highlightActiveWord(item.segmentIndex, globalTokIdx, item.tokenOffset);
+        const token = item.tokens[matchedLocalIdx];
+        const progress = (frac - token.startFrac) / Math.max(0.001, token.endFrac - token.startFrac);
+        highlightActiveWord(item.segmentIndex, globalTokIdx, item.tokenOffset, progress);
       }
 
       // Smoothly update segment progress bar
@@ -916,14 +968,17 @@ class AnnouncerPlayer {
   }
 
   updateTransportUi() {
-    const playing = this.mode === "playing" || this.mode === "chime";
+    const playing = this.mode === "playing" || this.mode === "chime" || this.mode === "preparing";
     const paused = this.mode === "paused";
     const locked = this.mode !== "idle";
+    el.prompterContent.classList.toggle("reading", locked);
 
     el.playPauseIcon.innerHTML = playing ? "&#10074;&#10074;" : "&#9654;";
     el.playPauseLabel.textContent = playing ? tr("pause") : paused ? tr("resume") : tr("play");
     el.playPauseButton.classList.toggle("is-paused", paused);
-    el.stopButton.disabled = !locked;
+    el.stopButton.disabled = !locked && !this.previewPending && !this.previewSource;
+    el.previewVoiceButton.disabled = locked || Boolean(this.previewPending);
+    el.outputDeviceSelect.disabled = locked || Boolean(this.previewPending) || Boolean(this.previewSource);
     el.prevButton.disabled = !locked && !state.parsed.segments.length;
     el.nextButton.disabled = !locked && !state.parsed.segments.length;
 
@@ -953,7 +1008,7 @@ class AnnouncerPlayer {
 
   updateFooterStats() {
     const total = this.queue.length || state.parsed.segments.length;
-    const current = this.currentIdx >= 0 ? this.currentIdx + 1 : 0;
+    const current = Math.min(total, this.currentIdx + 1);
     el.progressLabel.textContent = `${current} / ${total}`;
     if (el.bufferLabel) el.bufferLabel.textContent = `buf ${this.bufferCache.size}`;
     if (this.mode === "idle") {
@@ -981,6 +1036,17 @@ function clearPlaybackHighlights() {
   state.lastWordKey = "";
 }
 
+let manualScrollUntil = 0;
+function followReading(node) {
+  if (performance.now() < manualScrollUntil) return;
+  const field = el.scriptTextarea;
+  const box = field.getBoundingClientRect();
+  const rect = node.getClientRects()[0];
+  if (!rect || (rect.top >= box.top && rect.bottom < box.bottom - 22)) return;
+  field.scrollBy({ top: rect.top - box.top - box.height * 0.32,
+    behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+}
+
 function highlightActiveSentence(segIndex) {
   if (state.activeSentenceEl) {
     state.activeSentenceEl.classList.remove("active-sentence");
@@ -991,7 +1057,7 @@ function highlightActiveSentence(segIndex) {
     node.classList.remove("past-sentence");
     node.classList.add("active-sentence");
     state.activeSentenceEl = node;
-    node.scrollIntoView({ behavior: "smooth", block: "center" });
+    followReading(node);
   }
 }
 
@@ -1008,9 +1074,28 @@ function markSentenceSpoken(segIndex) {
   state.lastWordKey = "";
 }
 
-function highlightActiveWord(segIndex, tokIndex, minTokIndex = 0) {
+const graphemes = new Intl.Segmenter("ko", { granularity: "grapheme" });
+
+function lightWord(word, progress) {
+  if (!word) return;
+  if (!word.childElementCount) {
+    const frag = document.createDocumentFragment();
+    for (const { segment } of graphemes.segment(word.textContent)) {
+      const glyph = document.createElement("span");
+      glyph.textContent = segment;
+      frag.append(glyph);
+    }
+    word.replaceChildren(frag);
+  }
+  const count = Math.min(word.childElementCount, 1 + Math.floor(progress * word.childElementCount));
+  if (word.litCount === count) return;
+  word.litCount = count;
+  for (let i = 0; i < word.childElementCount; i++) word.children[i].classList.toggle("lit", i < count);
+}
+
+function highlightActiveWord(segIndex, tokIndex, minTokIndex, progress) {
   const key = `${segIndex}:${tokIndex}`;
-  if (state.lastWordKey === key) return;
+  if (state.lastWordKey === key) return lightWord(state.activeWordEl, progress);
   state.lastWordKey = key;
 
   if (state.activeWordEl) {
@@ -1028,6 +1113,8 @@ function highlightActiveWord(segIndex, tokIndex, minTokIndex = 0) {
     wordEl.classList.remove("spoken-word");
     wordEl.classList.add("active-word");
     state.activeWordEl = wordEl;
+    lightWord(wordEl, progress);
+    followReading(wordEl);
   }
 }
 
@@ -1086,6 +1173,10 @@ function setEndMarker(pos) {
   renderMarkers();
 }
 
+function syncPromptScroll() {
+  el.prompterContent.scrollTop = el.scriptTextarea.scrollTop;
+}
+
 function renderPrompter() {
   const raw = el.scriptTextarea.value;
   state.parsed = parseScriptToSegments(raw);
@@ -1095,9 +1186,6 @@ function renderPrompter() {
   state.activeWordEl = null;
   state.lastWordKey = "";
 
-  if (el.editorStats) {
-    el.editorStats.textContent = tr("editorStats", { chars: raw.length.toLocaleString(), segs: state.parsed.segments.length });
-  }
   const est = estimateScriptDurationSec(
     raw,
     state.settings?.speed || 1.0,
@@ -1107,76 +1195,29 @@ function renderPrompter() {
   el.durationLabel.textContent = `~${formatDurationClock(est)}`;
 
   const frag = document.createDocumentFragment();
-  if (!state.parsed.paragraphs.length) {
-    const empty = document.createElement("div");
-    empty.className = "prompter-empty";
-    empty.textContent = tr("prompterEmpty");
-    frag.appendChild(empty);
-    el.prompterContent.replaceChildren(frag);
-    player.updateFooterStats();
-    return;
-  }
-
-  for (const para of state.parsed.paragraphs) {
-    const pEl = document.createElement("p");
-    pEl.className = "prompt-paragraph";
-
-    for (const segIdx of para.segmentIndices) {
-      const seg = state.parsed.segments[segIdx];
-      const sEl = document.createElement("span");
-      sEl.className = "prompt-sentence";
-      sEl.dataset.segIndex = String(seg.index);
-
-      for (let t = 0; t < seg.tokens.length; t += 1) {
-        const tok = seg.tokens[t];
-        const wEl = document.createElement("span");
-        wEl.className = "prompt-word";
-        if (seg.isPause || tok.isPause) {
-          wEl.classList.add("prompt-pause-pill");
-          wEl.textContent = `⏸ ${(Number(seg.pauseMs || 1000) / 1000).toFixed(1)}s`;
-        } else if (tok.isTag) {
-          wEl.classList.add("prompt-tag");
-          wEl.textContent = tok.text;
-        } else {
-          wEl.textContent = tok.text;
-        }
-        wEl.dataset.seg = String(seg.index);
-        wEl.dataset.tok = String(t);
-
-        wEl.addEventListener("click", (ev) => {
-          const pos = { segmentIndex: seg.index, tokenIndex: t };
-          if (ev.shiftKey) {
-            setEndMarker(pos);
-          } else {
-            setStartMarker(pos);
-          }
-        });
-
-        wEl.addEventListener("dblclick", (ev) => {
-          ev.preventDefault();
-          const pos = { segmentIndex: seg.index, tokenIndex: t };
-          setStartMarker(pos);
-          player.start(pos, state.endPos, { withChime: false });
-        });
-
-        sEl.appendChild(wEl);
-        if (tok.trailingSpace) {
-          sEl.appendChild(document.createTextNode(tok.trailingSpace));
-        }
-        state.wordEls.set(`${seg.index}:${t}`, wEl);
-      }
-
-      pEl.appendChild(sEl);
-      if (!seg.isParagraphEnd) {
-        pEl.appendChild(document.createTextNode(" "));
-      }
-      state.sentenceEls.set(seg.index, sEl);
+  // The mirror must preserve every UTF-16 offset, including blank lines and tags.
+  let offset = 0;
+  for (const seg of state.parsed.segments) {
+    frag.append(raw.slice(offset, seg.charStart));
+    offset = seg.charStart;
+    const sentence = document.createElement("span");
+    sentence.className = "prompt-sentence";
+    for (const [index, token] of seg.tokens.entries()) {
+      sentence.append(raw.slice(offset, token.charStart));
+      const word = document.createElement("span");
+      word.className = "prompt-word";
+      if (seg.isPause || token.isTag) word.classList.add("prompt-tag");
+      word.textContent = raw.slice(token.charStart, token.charEnd);
+      sentence.append(word);
+      state.wordEls.set(`${seg.index}:${index}`, word);
+      offset = token.charEnd;
     }
-
-    frag.appendChild(pEl);
+    frag.append(sentence);
+    state.sentenceEls.set(seg.index, sentence);
   }
-
+  frag.append(raw.slice(offset));
   el.prompterContent.replaceChildren(frag);
+  syncPromptScroll();
   // Clamp stale markers
   if (state.startPos && state.startPos.segmentIndex >= state.parsed.segments.length) {
     state.startPos = null;
@@ -1245,6 +1286,7 @@ function renderScriptsList() {
 function selectScript(id) {
   const script = state.scripts.find((s) => s.id === id);
   if (!script) return;
+  flushScript(state.activeScriptId);
   if (player.mode !== "idle") player.stop();
   state.activeScriptId = script.id;
   state.startPos = null;
@@ -1252,21 +1294,21 @@ function selectScript(id) {
   el.scriptTitleInput.value = script.title || "";
   el.scriptDateInput.value = script.date || upcomingSundayIso();
   el.scriptTextarea.value = script.content || "";
-  setSaveState("saved");
+  el.scriptTextarea.scrollTop = 0;
+  el.playSelection.hidden = true;
+  setSaveState(pendingScripts.get(id)?.status || "saved");
   renderPrompter();
   renderScriptsList();
 }
 
-function scheduleSaveScript() {
-  if (!state.activeScriptId) return;
-  setSaveState("saving");
-  clearTimeout(state.saveTimer);
-  state.saveTimer = setTimeout(() => saveActiveScript(), 400);
-}
+// Keep the editable copy current even when switching back before a PUT completes.
+const pendingScripts = new Map();
+const scriptWrites = new Map();
 
-async function saveActiveScript() {
-  clearTimeout(state.saveTimer);
-  if (!state.activeScriptId) return;
+function scheduleSaveScript() {
+  const id = state.activeScriptId;
+  const script = state.scripts.find((item) => item.id === id);
+  if (!script) return;
   const payload = {
     title: el.scriptTitleInput.value.trim() || "주일 광고",
     date: el.scriptDateInput.value || upcomingSundayIso(),
@@ -1275,19 +1317,50 @@ async function saveActiveScript() {
     speed: state.settings?.speed,
     language: state.settings?.language,
   };
-  try {
-    const res = await apiJson(`/api/scripts/${encodeURIComponent(state.activeScriptId)}`, {
-      method: "PUT",
-      body: JSON.stringify(payload),
-    });
-    const idx = state.scripts.findIndex((s) => s.id === state.activeScriptId);
-    if (idx >= 0) state.scripts[idx] = res.script;
-    setSaveState("saved");
-    renderScriptsList();
-  } catch (err) {
-    setSaveState("saveFailed");
-    showToast(tr("toastSaveFailed", { msg: err.message }), true);
-  }
+  Object.assign(script, payload);
+  clearTimeout(pendingScripts.get(id)?.timer);
+  pendingScripts.set(id, { payload, status: "saving", timer: setTimeout(() => flushScript(id), 400) });
+  setSaveState("saving");
+}
+
+function flushScript(id) {
+  const draft = pendingScripts.get(id);
+  if (!draft) return Promise.resolve(true);
+  if (draft.write) return draft.write;
+  clearTimeout(draft.timer);
+  const previous = scriptWrites.get(id);
+  draft.write = Promise.resolve(previous).then(async () => {
+    try {
+      const res = await apiJson(`/api/scripts/${encodeURIComponent(id)}`, {
+        method: "PUT",
+        body: JSON.stringify(draft.payload),
+      });
+      if (pendingScripts.get(id) !== draft) return false;
+      pendingScripts.delete(id);
+      const script = state.scripts.find((item) => item.id === id);
+      if (script) Object.assign(script, res.script);
+      if (state.activeScriptId === id) setSaveState("saved");
+      renderScriptsList();
+      return true;
+    } catch (err) {
+      if (pendingScripts.get(id) === draft) {
+        draft.status = "saveFailed";
+        draft.write = null;
+        if (state.activeScriptId === id) setSaveState("saveFailed");
+        showToast(tr("toastSaveFailed", { msg: err.message }), true);
+      }
+      return false;
+    } finally {
+      if (pendingScripts.get(id) === draft || !pendingScripts.has(id)) scriptWrites.delete(id);
+    }
+  });
+  scriptWrites.set(id, draft.write);
+  return draft.write;
+}
+
+async function saveActiveScript() {
+  scheduleSaveScript();
+  if (await flushScript(state.activeScriptId)) showToast(tr("toastSaved"));
 }
 
 async function createScript(overrides = {}) {
@@ -1320,7 +1393,11 @@ async function duplicateScript(script) {
 async function deleteScript(script) {
   if (!confirm(tr("confirmDelete", { title: script.title }))) return;
   try {
+    const draft = pendingScripts.get(script.id);
+    clearTimeout(draft?.timer);
+    await scriptWrites.get(script.id);
     await apiJson(`/api/scripts/${encodeURIComponent(script.id)}`, { method: "DELETE" });
+    pendingScripts.delete(script.id);
     state.scripts = state.scripts.filter((s) => s.id !== script.id);
     if (state.activeScriptId === script.id) {
       if (state.scripts.length) {
@@ -1332,6 +1409,7 @@ async function deleteScript(script) {
       renderScriptsList();
     }
   } catch (err) {
+    flushScript(script.id);
     showToast(tr("toastDeleteFailed", { msg: err.message }), true);
   }
 }
@@ -1403,7 +1481,15 @@ async function populateOutputDevices() {
       opt.textContent = dev.label || `Output ${dev.deviceId.slice(0, 6)}`;
       el.outputDeviceSelect.appendChild(opt);
     }
-    el.outputDeviceSelect.value = outputs.some((d) => d.deviceId === saved) ? saved : "";
+    if (saved && !outputs.some((d) => d.deviceId === saved)) {
+      el.outputDeviceSelect.add(new Option(tr("outputUnavailable"), saved));
+      if (player.currentSinkId === saved) {
+        player.stop();
+        player.currentSinkId = null;
+        showToast(tr("outputUnavailable"), true);
+      }
+    }
+    el.outputDeviceSelect.value = saved;
   } catch (err) {
     console.warn("[ShalomCast] enumerateDevices failed:", err.message);
   }
@@ -1441,6 +1527,7 @@ function updateEngineBadge() {
   }
 
   const dl = state.status?.modelDownload;
+  document.getElementById("supertonicModelBox").hidden = st?.state === "ready";
   const needsDownload = st?.state === "missing" || st?.state === "error";
   const isDownloading = Boolean(dl && dl.running);
   if (el.downloadModelButton) {
@@ -1488,7 +1575,7 @@ function applySettingsToControls() {
   }
   el.toneActiveDot.hidden = !isToneModified(s);
   player.applyVoiceDsp(s);
-  el.prompterContent.style.fontSize = `${s.fontSize || 22}px`;
+  el.prompterScroll.style.fontSize = `${s.fontSize || 22}px`;
   if (s.uiLocale && s.uiLocale !== state.uiLocale) {
     applyUiLocale(s.uiLocale);
   } else {
@@ -1497,11 +1584,27 @@ function applySettingsToControls() {
 }
 
 function setSettingsTab(tab) {
-  const isLive = tab === "live";
-  if (el.settingsTabAnnouncements) el.settingsTabAnnouncements.hidden = isLive;
-  if (el.settingsTabLive) el.settingsTabLive.hidden = !isLive;
-  if (el.settingsTabBtnAnnouncements) el.settingsTabBtnAnnouncements.classList.toggle("active", !isLive);
-  if (el.settingsTabBtnLive) el.settingsTabBtnLive.classList.toggle("active", isLive);
+  for (const button of el.settingsModal.querySelectorAll("[data-settings-tab]")) {
+    const key = button.dataset.settingsTab;
+    const panel = document.getElementById("settingsTab" + key[0].toUpperCase() + key.slice(1));
+    panel.hidden = key !== tab;
+    button.classList.toggle("active", key === tab);
+    button.setAttribute("aria-selected", String(key === tab));
+  }
+  el.settingsModal.querySelector(".settings-scroll").scrollTop = 0;
+}
+
+function updateChimeFields() {
+  for (const [choice, path, button] of [
+    [el.settingsChimeIntro, el.settingsCustomIntroPath, el.testIntroChimeButton],
+    [el.settingsChimeOutro, el.settingsCustomOutroPath, el.testOutroChimeButton],
+  ]) {
+    path.closest("label").hidden = choice.value !== "custom";
+    const pending = choice.value === "custom" && (!path.value || path.value !==
+      (choice === el.settingsChimeIntro ? state.settings.chimeCustomIntroPath : state.settings.chimeCustomOutroPath));
+    button.disabled = pending || choice.value === "off";
+    button.title = pending ? tr("previewSave") : tr("preview");
+  }
 }
 
 function openSettingsModal(initialTab) {
@@ -1515,12 +1618,17 @@ function openSettingsModal(initialTab) {
   el.chimeVolumeValue.textContent = `${Math.round((s.chimeVolume ?? 0.65) * 100)}%`;
   el.settingsPronunciationMap.value = s.pronunciationMap || "";
   el.settingsMessage.textContent = "";
-  const targetTab = (initialTab === "live" || initialTab === "announcements")
+  updateChimeFields();
+  const targetTab = (["live","announcements","sharing"].includes(initialTab))
     ? initialTab
     : (liveView && liveView.isLiveTabActive() ? "live" : "announcements");
   setSettingsTab(targetTab);
   if (liveView) liveView.syncSettingsModal();
   el.settingsModal.hidden = false;
+  for (const child of document.querySelector(".shell").children) {
+    if (child !== el.settingsModal && !child.contains(el.settingsModal) && child.id !== "toast") child.inert = true;
+  }
+  el.settingsModal.querySelector("[data-settings-tab].active").focus();
   refreshStatus();
 }
 
@@ -1623,6 +1731,18 @@ function initScrollRails() {
 
 function bindEvents() {
   initScrollRails();
+  let closing = false;
+  window.addEventListener("beforeunload", (event) => {
+    if (!bridge || !pendingScripts.size) return;
+    event.preventDefault();
+    event.returnValue = false;
+    if (closing) return;
+    closing = true;
+    Promise.all(Array.from(pendingScripts.keys(), flushScript)).finally(() => {
+      closing = false;
+      if (!pendingScripts.size) bridge.close();
+    });
+  });
   // Window chrome & UI language toggle
   el.uiLangButton.addEventListener("click", () => {
     const nextLocale = state.uiLocale === "ko" ? "en" : "ko";
@@ -1663,9 +1783,17 @@ function bindEvents() {
   });
   el.outputDeviceSelect.addEventListener("change", async () => {
     const deviceId = el.outputDeviceSelect.value;
-    await player.applyOutputDevice(deviceId);
-    patchSettings({ outputDeviceId: deviceId }).catch(() => {});
-    showToast(tr("toastDeviceChanged"));
+    el.outputDeviceSelect.disabled = true;
+    try {
+      await player.ensureAudioContext(deviceId);
+      await patchSettings({ outputDeviceId: deviceId });
+      showToast(tr("toastDeviceChanged"));
+    } catch (err) {
+      el.outputDeviceSelect.value = state.settings?.outputDeviceId || "";
+      showToast(err.message, true);
+    } finally {
+      player.updateTransportUi();
+    }
   });
   el.refreshDevicesButton.addEventListener("click", populateOutputDevices);
   el.chimeToggle.addEventListener("change", () => {
@@ -1737,9 +1865,12 @@ function bindEvents() {
   });
 
   el.previewVoiceButton.addEventListener("click", async () => {
-    el.previewVoiceButton.disabled = true;
+    const runId = player.runId;
+    player.previewPending = true;
+    player.updateTransportUi();
     try {
       const ctx = await player.ensureAudioContext();
+      if (runId !== player.runId) return;
       if (player.previewSource) {
         try {
           player.previewSource.stop();
@@ -1764,18 +1895,21 @@ function bindEvents() {
       const buf = await res.arrayBuffer();
       if (ctx.state !== "running") await ctx.resume();
       const audioBuf = await ctx.decodeAudioData(buf.slice(0));
+      if (runId !== player.runId) return;
       const src = ctx.createBufferSource();
       src.buffer = audioBuf;
       src.connect(player.voiceInputNode || player.gainNode);
       player.previewSource = src;
       src.onended = () => {
         if (player.previewSource === src) player.previewSource = null;
+        player.updateTransportUi();
       };
       src.start();
     } catch (err) {
       showToast(tr("toastPreviewFailed", { msg: err.message }), true);
     } finally {
-      el.previewVoiceButton.disabled = false;
+      player.previewPending = false;
+      player.updateTransportUi();
     }
   });
 
@@ -1795,8 +1929,75 @@ function bindEvents() {
 
   el.scriptTitleInput.addEventListener("input", scheduleSaveScript);
   el.scriptDateInput.addEventListener("change", scheduleSaveScript);
-  el.scriptTextarea.addEventListener("input", () => {
+  const field = el.scriptTextarea;
+  let isComposing = false;
+  const updatePlaySelectionVisibility = () => {
+    const hasTextSelection = field.selectionStart !== field.selectionEnd
+      && Boolean(field.value.slice(field.selectionStart, field.selectionEnd).trim());
+    el.playSelection.hidden = !hasTextSelection;
+  };
+  field.addEventListener("scroll", syncPromptScroll);
+  field.addEventListener("wheel", () => { manualScrollUntil = performance.now() + 2500; }, { passive: true });
+  field.addEventListener("select", updatePlaySelectionVisibility);
+  field.addEventListener("keyup", updatePlaySelectionVisibility);
+  field.addEventListener("click", (ev) => {
+    updatePlaySelectionVisibility();
+    if (!ev.altKey) return;
+    const pos = findPositionForCharOffset(state.parsed.segments,
+      field.selectionDirection === "backward" ? field.selectionStart : field.selectionEnd);
+    if (ev.shiftKey) setEndMarker(pos);
+    else setStartMarker(pos);
+  });
+  field.addEventListener("dblclick", () => {
+    if (!state.parsed.segments.length) return;
+    const startIdx = field.selectionStart;
+    const endIdx = field.selectionEnd;
+    const selected = field.value.slice(startIdx, endIdx);
+    const leadingWs = selected.search(/\S/);
+    if (leadingWs < 0) return;
+    const pos = findPositionForCharOffset(state.parsed.segments, startIdx + leadingWs + 1);
+    field.setSelectionRange(startIdx + leadingWs, startIdx + leadingWs);
+    el.playSelection.hidden = true;
+    state.endPos = null;
+    setStartMarker(pos);
+    player.start(pos, null, { withChime: false });
+  });
+  el.playSelection.addEventListener("click", () => {
+    if (field.selectionStart === field.selectionEnd) return;
+    const selected = field.value.slice(field.selectionStart, field.selectionEnd);
+    if (!selected.trim()) return;
+    const start = findPositionForCharOffset(state.parsed.segments, field.selectionStart + selected.search(/\S/) + 1);
+    const end = findPositionForCharOffset(state.parsed.segments, field.selectionStart + selected.trimEnd().length);
+    field.setSelectionRange(field.selectionEnd, field.selectionEnd);
+    el.playSelection.hidden = true;
+    setStartMarker(start);
+    setEndMarker(end);
+    player.start(start, end, { withChime: false });
+  });
+  field.addEventListener("compositionstart", () => {
+    isComposing = true;
+  });
+  field.addEventListener("input", () => {
+    manualScrollUntil = performance.now() + 2200;
+    el.playSelection.hidden = true;
     renderPrompter();
+    if (isComposing) {
+      if (player.mode !== "idle" && player.queue[player.currentIdx]) {
+        for (let i = 0; i < player.currentIdx; i++) markSentenceSpoken(player.queue[i].segmentIndex);
+        if (player.inGap) markSentenceSpoken(player.queue[player.currentIdx].segmentIndex);
+        else highlightActiveSentence(player.queue[player.currentIdx].segmentIndex);
+      }
+      return;
+    }
+    state.startPos = state.endPos = null;
+    player.refreshUpcoming();
+    scheduleSaveScript();
+  });
+  field.addEventListener("compositionend", () => {
+    isComposing = false;
+    state.startPos = state.endPos = null;
+    renderPrompter();
+    player.refreshUpcoming();
     scheduleSaveScript();
   });
   el.clearRangeButton.addEventListener("click", () => {
@@ -1805,23 +2006,14 @@ function bindEvents() {
     renderMarkers();
   });
 
-  // View modes & font size
-  for (const btn of el.viewButtons) {
-    btn.addEventListener("click", () => {
-      state.viewMode = btn.dataset.view;
-      for (const b of el.viewButtons) b.classList.toggle("active", b === btn);
-      el.stagePanes.className = `stage-panes view-${state.viewMode}`;
-      refreshScrollRails();
-    });
-  }
   el.fontDownButton.addEventListener("click", () => {
     const next = Math.max(14, (state.settings?.fontSize || 22) - 2);
-    el.prompterContent.style.fontSize = `${next}px`;
+    el.prompterScroll.style.fontSize = `${next}px`;
     patchSettings({ fontSize: next }).catch(() => {});
   });
   el.fontUpButton.addEventListener("click", () => {
     const next = Math.min(42, (state.settings?.fontSize || 22) + 2);
-    el.prompterContent.style.fontSize = `${next}px`;
+    el.prompterScroll.style.fontSize = `${next}px`;
     patchSettings({ fontSize: next }).catch(() => {});
   });
   el.exportScriptButton.addEventListener("click", async () => {
@@ -1838,6 +2030,8 @@ function bindEvents() {
   // Settings modal
   const closeSettingsModal = () => {
     el.settingsModal.hidden = true;
+    for (const child of document.querySelector(".shell").children) child.inert = false;
+    el.settingsButton.focus();
   };
   el.settingsButton.addEventListener("click", () => openSettingsModal());
   el.settingsCloseButton.addEventListener("click", closeSettingsModal);
@@ -1847,6 +2041,9 @@ function bindEvents() {
   if (el.settingsTabBtnLive) {
     el.settingsTabBtnLive.addEventListener("click", () => setSettingsTab("live"));
   }
+  document.getElementById("settingsTabBtnSharing").addEventListener("click", () => setSettingsTab("sharing"));
+  el.settingsChimeIntro.addEventListener("change", updateChimeFields);
+  el.settingsChimeOutro.addEventListener("change", updateChimeFields);
   el.settingsChimeVolume.addEventListener("input", () => {
     el.chimeVolumeValue.textContent = `${Math.round(Number(el.settingsChimeVolume.value) * 100)}%`;
   });
@@ -1864,6 +2061,7 @@ function bindEvents() {
     if (res && !res.canceled) {
       el.settingsCustomIntroPath.value = res.filePath;
       el.settingsChimeIntro.value = "custom";
+    updateChimeFields();
     }
   });
   el.pickOutroChimeButton.addEventListener("click", async () => {
@@ -1871,16 +2069,21 @@ function bindEvents() {
     if (res && !res.canceled) {
       el.settingsCustomOutroPath.value = res.filePath;
       el.settingsChimeOutro.value = "custom";
+    updateChimeFields();
     }
   });
-  el.testIntroChimeButton.addEventListener("click", async () => {
-    const ctx = await player.ensureAudioContext();
-    chimePlayer.play(ctx, player.gainNode, el.settingsChimeIntro.value, "intro", Number(el.settingsChimeVolume.value));
-  });
-  el.testOutroChimeButton.addEventListener("click", async () => {
-    const ctx = await player.ensureAudioContext();
-    chimePlayer.play(ctx, player.gainNode, el.settingsChimeOutro.value, "outro", Number(el.settingsChimeVolume.value));
-  });
+  async function testChime(kind, preset) {
+    if (player.mode !== "idle") return;
+    const runId = player.runId;
+    try {
+      const ctx = await player.ensureAudioContext();
+      if (runId === player.runId) await chimePlayer.play(ctx, player.gainNode, preset, kind, Number(el.settingsChimeVolume.value));
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+  el.testIntroChimeButton.addEventListener("click", () => testChime("intro", el.settingsChimeIntro.value));
+  el.testOutroChimeButton.addEventListener("click", () => testChime("outro", el.settingsChimeOutro.value));
   el.settingsSaveButton.addEventListener("click", async () => {
     try {
       await patchSettings({
@@ -1920,6 +2123,11 @@ function bindEvents() {
 
   // Keyboard shortcuts
   window.addEventListener("keydown", (ev) => {
+    if (ev.isComposing) return;
+    if (!el.settingsModal.hidden) {
+      if (ev.key === "Escape") closeSettingsModal();
+      return;
+    }
     const inEditable = ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName);
     const inLiveTab = Boolean(liveView && liveView.isLiveTabActive());
     if ((ev.metaKey || ev.ctrlKey) && ev.key === "Enter" && !inLiveTab) {
@@ -1928,7 +2136,6 @@ function bindEvents() {
     } else if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "s" && !inLiveTab) {
       ev.preventDefault();
       saveActiveScript();
-      showToast(tr("toastSaved"));
     } else if (ev.key === "Escape") {
       if (!el.settingsModal.hidden) closeSettingsModal();
       else if (!el.aboutModal.hidden) el.aboutModal.hidden = true;
@@ -1953,10 +2160,11 @@ const liveView = createLiveViewController({
   tr,
   showToast,
   getSettings: () => state.settings,
+  patchSettings,
   getStatus: () => state.status,
-  onOpenSettings: () => openSettingsModal("live"),
+  onOpenSettings: (tab = "live") => openSettingsModal(tab),
   onSwitchToLive: () => {
-    if (player.mode !== "idle") player.stop();
+    player.stop();
     refreshScrollRails();
   },
 });

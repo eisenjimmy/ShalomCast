@@ -1,3 +1,5 @@
+import { pipeline } from "node:stream/promises";
+import { fileURLToPath } from "node:url";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
@@ -7,28 +9,33 @@ import { spawn } from "node:child_process";
 export const STT_PACK_FILES = [
   {
     relPath: "silero-vad/model.onnx",
-    url: "https://huggingface.co/onnx-community/silero-vad/resolve/main/onnx/model.onnx",
-    expectedBytes: 2245000,
+    url: "https://huggingface.co/onnx-community/silero-vad/resolve/e71cae966052b992a7eca6b17738916ce0eca4ec/onnx/model.onnx",
+    expectedBytes: 2243022,
+    sha256: "a4a068cd6cf1ea8355b84327595838ca748ec29a25bc91fc82e6c299ccdc5808",
   },
   {
     relPath: "moonshine-base-ko/config.json",
-    url: "https://huggingface.co/onnx-community/moonshine-base-ko-ONNX/resolve/main/config.json",
+    url: "https://huggingface.co/onnx-community/moonshine-base-ko-ONNX/resolve/92350120e7de2923f25d67d4c573024e69e1acd3/config.json",
     expectedBytes: 988,
+    sha256: "49c6883cc1555da31bb02936e76708366431875ba29a99d165c69f9a536b445d",
   },
   {
     relPath: "moonshine-base-ko/tokenizer.json",
-    url: "https://huggingface.co/onnx-community/moonshine-base-ko-ONNX/resolve/main/tokenizer.json",
+    url: "https://huggingface.co/onnx-community/moonshine-base-ko-ONNX/resolve/92350120e7de2923f25d67d4c573024e69e1acd3/tokenizer.json",
     expectedBytes: 3761751,
+    sha256: "ad3a2ceb0e84e4da57451d86fa337f8116dcff5f5d106434f8aa0b0de89718b9",
   },
   {
     relPath: "moonshine-base-ko/encoder_model_quantized.onnx",
-    url: "https://huggingface.co/onnx-community/moonshine-base-ko-ONNX/resolve/main/onnx/encoder_model_quantized.onnx",
-    expectedBytes: 20656947,
+    url: "https://huggingface.co/onnx-community/moonshine-base-ko-ONNX/resolve/92350120e7de2923f25d67d4c573024e69e1acd3/onnx/encoder_model_quantized.onnx",
+    expectedBytes: 20656286,
+    sha256: "f64b4fcca08b072907e3c5f3176728753eb2aeb57bcf575b6d22a80094ab1338",
   },
   {
     relPath: "moonshine-base-ko/decoder_model_merged_quantized.onnx",
-    url: "https://huggingface.co/onnx-community/moonshine-base-ko-ONNX/resolve/main/onnx/decoder_model_merged_quantized.onnx",
-    expectedBytes: 42781900,
+    url: "https://huggingface.co/onnx-community/moonshine-base-ko-ONNX/resolve/92350120e7de2923f25d67d4c573024e69e1acd3/onnx/decoder_model_merged_quantized.onnx",
+    expectedBytes: 42752973,
+    sha256: "cd4bd94a83ac508c6dd78d7d513a525ce8e5b099cecc26156e1a952a0a8f80df",
   },
 ];
 
@@ -41,7 +48,7 @@ export function isSttPackReadySync(dataRoot) {
   for (const item of STT_PACK_FILES) {
     try {
       const st = fs.statSync(path.join(baseDir, item.relPath));
-      if (!st.isFile() || st.size === 0) return false;
+      if (!st.isFile() || st.size !== item.expectedBytes) return false;
     } catch {
       return false;
     }
@@ -54,7 +61,7 @@ export async function isSttPackReady(dataRoot) {
   for (const item of STT_PACK_FILES) {
     try {
       const st = await fsp.stat(path.join(baseDir, item.relPath));
-      if (!st.isFile() || st.size === 0) return false;
+      if (!st.isFile() || st.size !== item.expectedBytes) return false;
     } catch {
       return false;
     }
@@ -71,63 +78,40 @@ async function computeSha256(filePath) {
   return hash.digest("hex");
 }
 
-async function downloadFileResumable(url, destPath, onBytes = () => {}) {
+export async function downloadFileResumable(url, destPath, onBytes = () => {}, spec = {}) {
   await fsp.mkdir(path.dirname(destPath), { recursive: true });
-  const tmpPath = `${destPath}.tmp`;
-  let existingBytes = 0;
-  try {
-    const st = await fsp.stat(tmpPath);
-    if (st.isFile() && st.size > 0) existingBytes = st.size;
-  } catch {
-    existingBytes = 0;
-  }
-
-  const headers = {};
-  if (existingBytes > 0) {
-    headers.Range = `bytes=${existingBytes}-`;
-  }
-
-  const res = await fetch(url, { headers, redirect: "follow" });
-  if (res.status === 416) {
-    // Already fully downloaded in .tmp file.
-    await fsp.rename(tmpPath, destPath);
-    return existingBytes;
-  }
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status} downloading ${path.basename(destPath)}`);
-  }
-
-  const append = res.status === 206 && existingBytes > 0;
-  if (!append) existingBytes = 0;
-  const contentLength = Number(res.headers.get("content-length") || 0);
-  const totalBytes = append ? existingBytes + contentLength : contentLength;
-
-  const writer = fs.createWriteStream(tmpPath, { flags: append ? "a" : "w" });
-  let received = existingBytes;
-  try {
-    const reader = res.body.getReader();
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value && value.byteLength > 0) {
-        if (!writer.write(value)) {
-          await new Promise((resolve) => writer.once("drain", resolve));
-        }
-        received += value.byteLength;
-        onBytes(received, totalBytes);
-      }
+  const tmp = destPath + ".tmp";
+  let offset = (await fsp.stat(tmp).catch(() => null))?.size || 0;
+  if (!spec.expectedBytes || offset !== spec.expectedBytes) {
+    let res = await fetch(url, { headers: offset ? { Range: "bytes=" + offset + "-" } : {} });
+    if (res.status === 416) {
+      await res.body?.cancel();
+      res = await fetch(url);
     }
-    await new Promise((resolve, reject) => {
-      writer.end((err) => (err ? reject(err) : resolve()));
-    });
-  } catch (err) {
-    writer.destroy();
-    throw err;
+    if (!res.ok || !res.body) throw new Error("Download failed (HTTP " + res.status + ")");
+    if (res.status !== 206) offset = 0;
+    else if (!res.headers.get("content-range")?.startsWith("bytes " + offset + "-")) {
+      await res.body.cancel();
+      throw new Error("Invalid download range");
+    }
+    const total = spec.expectedBytes || (Number(res.headers.get("content-length")) || 0) + offset;
+    let received = offset;
+    await pipeline(res.body, async function* (chunks) {
+      for await (const chunk of chunks) {
+        received += chunk.length;
+        onBytes(received, total);
+        yield chunk;
+      }
+    }, fs.createWriteStream(tmp, { flags: offset ? "a" : "w" }));
   }
-
-  await fsp.rename(tmpPath, destPath);
-  const sha256 = await computeSha256(destPath);
-  return { bytes: received, sha256 };
+  const bytes = (await fsp.stat(tmp)).size;
+  const sha256 = await computeSha256(tmp);
+  if (!bytes || (spec.expectedBytes && bytes !== spec.expectedBytes) || (spec.sha256 && sha256 !== spec.sha256)) {
+    await fsp.rm(tmp, { force: true });
+    throw new Error("File verification failed: " + path.basename(destPath));
+  }
+  await fsp.rename(tmp, destPath);
+  return { bytes, sha256 };
 }
 
 export async function downloadSttPack(dataRoot, onProgress = () => {}) {
@@ -143,7 +127,7 @@ export async function downloadSttPack(dataRoot, onProgress = () => {}) {
     let alreadyOk = false;
     try {
       const st = await fsp.stat(destPath);
-      if (st.isFile() && st.size > 0) {
+      if (st.isFile() && st.size === item.expectedBytes && await computeSha256(destPath) === item.sha256) {
         alreadyOk = true;
         totalBytesReceived += st.size;
       }
@@ -185,7 +169,7 @@ export async function downloadSttPack(dataRoot, onProgress = () => {}) {
         totalBytesReceived: baseBytes + fileRecv,
         totalExpectedBytes,
       });
-    });
+    }, item);
 
     totalBytesReceived = baseBytes + (result.bytes || 0);
     completedFiles += 1;
@@ -300,15 +284,17 @@ export const TRANSLATEGEMMA_MODELS = {
     tier: "4b",
     label: "TranslateGemma 4B (Q4_K_M)",
     filename: "translategemma-4b-it.Q4_K_M.gguf",
-    url: "https://huggingface.co/mradermacher/translategemma-4b-it-GGUF/resolve/main/translategemma-4b-it.Q4_K_M.gguf",
-    expectedBytes: 2490000000,
+    url: "https://huggingface.co/mradermacher/translategemma-4b-it-GGUF/resolve/d37868f759d2f817a43d28dd80cf9f982ffa62fd/translategemma-4b-it.Q4_K_M.gguf",
+    expectedBytes: 2489909760,
+    sha256: "81200d03e843d2ec1ece6eeafe7d13cb6e5211e1fcd336ade55790b683a08330",
   },
   "12b": {
     tier: "12b",
     label: "TranslateGemma 12B (Q4_K_M)",
     filename: "translategemma-12b-it.Q4_K_M.gguf",
-    url: "https://huggingface.co/mradermacher/translategemma-12b-it-GGUF/resolve/main/translategemma-12b-it.Q4_K_M.gguf",
-    expectedBytes: 7300000000,
+    url: "https://huggingface.co/mradermacher/translategemma-12b-it-GGUF/resolve/41d7c8aa650b26791225ad9d0597e674e680da96/translategemma-12b-it.Q4_K_M.gguf",
+    expectedBytes: 7300794112,
+    sha256: "b7aac4b4be7ab0c49b6556c29c4467e74313df7f1e95d9f9676bb2adf0afa528",
   },
 };
 
@@ -325,7 +311,7 @@ export function isLocalTranslatorReadySync(dataRoot, tier = "4b") {
   const filePath = getLocalTranslatorModelPath(dataRoot, tier);
   try {
     const st = fs.statSync(filePath);
-    return st.isFile() && st.size > 100 * 1024 * 1024;
+    return st.isFile() && st.size === TRANSLATEGEMMA_MODELS[tier].expectedBytes;
   } catch {
     return false;
   }
@@ -335,7 +321,7 @@ export async function isLocalTranslatorReady(dataRoot, tier = "4b") {
   const filePath = getLocalTranslatorModelPath(dataRoot, tier);
   try {
     const st = await fsp.stat(filePath);
-    return st.isFile() && st.size > 100 * 1024 * 1024;
+    return st.isFile() && st.size === TRANSLATEGEMMA_MODELS[tier].expectedBytes;
   } catch {
     return false;
   }
@@ -357,7 +343,7 @@ export async function downloadLocalTranslatorModel(dataRoot, tier = "4b", onProg
       receivedBytes: recv,
       totalBytes: total || spec.expectedBytes,
     });
-  });
+  }, spec);
   onProgress({ status: "verified", file: spec.filename, sha256: result?.sha256, receivedBytes: result?.bytes || 0, totalBytes: spec.expectedBytes });
   return destPath;
 }
@@ -470,4 +456,81 @@ export async function downloadLlamaServer(dataRoot, onProgress = () => {}) {
   }
   onProgress({ status: "done", file: found });
   return found;
+}
+
+export const WHISPER_MODEL = {
+  filename: "ggml-large-v3-turbo-q5_0.bin",
+  url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin",
+  expectedBytes: 574041195,
+  sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+};
+const windowsWhisper = {
+  url: "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip",
+  expectedBytes: 9168428,
+  sha256: "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b",
+};
+
+export function getWhisperModelPath(root) {
+  return path.join(sttModelsDir(root), "whisper-turbo", WHISPER_MODEL.filename);
+}
+
+export function findWhisperServerBinary(root) {
+  const exe = process.platform === "win32" ? "whisper-server.exe" : "whisper-server";
+  const folders = [
+    path.join(root, "bin", "whisper", "Release"),
+    path.join(root, "bin", "whisper"),
+    path.join(process.resourcesPath || "", "whisper"),
+    fileURLToPath(new URL("../../models/whisper/", import.meta.url)),
+    "/opt/homebrew/bin", "/usr/local/bin", ...(process.env.PATH || "").split(path.delimiter),
+  ];
+  const candidates = [process.env.SHALOMCAST_WHISPER_SERVER, ...folders.filter(path.isAbsolute).map(dir => path.join(dir, exe))];
+  return candidates.find(file => {
+    if (!file) return false;
+    try {
+      if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return false;
+      fs.accessSync(file, fs.constants.X_OK);
+      return true;
+    } catch {
+      return false; // A PATH entry can be inaccessible on this machine.
+    }
+  }) || null;
+}
+
+export function whisperStatus(root) {
+  const binary = findWhisperServerBinary(root);
+  const vad = STT_PACK_FILES[0];
+  const ready = Boolean(binary &&
+    fs.statSync(path.join(sttModelsDir(root), vad.relPath), { throwIfNoEntry: false })?.size === vad.expectedBytes &&
+    fs.statSync(getWhisperModelPath(root), { throwIfNoEntry: false })?.size === WHISPER_MODEL.expectedBytes);
+  return { binary, ready, available: Boolean(binary) || (process.platform === "win32" && process.arch === "x64") };
+}
+
+export async function downloadWhisperPack(root, progress) {
+  const info = whisperStatus(root);
+  if (!info.available) throw new Error("This build does not include whisper-server.");
+  const fetchPart = async (spec, file) => {
+    const name = path.basename(file);
+    progress({ file: name, status: "downloading", receivedBytes: 0, totalBytes: spec.expectedBytes });
+    if (fs.statSync(file, { throwIfNoEntry: false })?.size === spec.expectedBytes &&
+        await computeSha256(file) === spec.sha256) return;
+    await downloadFileResumable(spec.url, file, (receivedBytes, totalBytes) =>
+      progress({ file: name, receivedBytes, totalBytes }), spec);
+  };
+  if (!info.binary) {
+    const dir = path.join(root, "bin", "whisper");
+    const archive = path.join(dir, "server.zip");
+    await fetchPart(windowsWhisper, archive);
+    await new Promise((resolve, reject) => {
+      const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+        "Expand-Archive -LiteralPath $env:SC_ZIP -DestinationPath $env:SC_DIR -Force"],
+      { env: { ...process.env, SC_ZIP: archive, SC_DIR: dir }, windowsHide: true, stdio: "ignore" });
+      child.once("error", reject);
+      child.once("close", code => code === 0 ? resolve() : reject(new Error("Whisper extraction failed")));
+    });
+    await fsp.unlink(archive);
+  }
+  const vad = STT_PACK_FILES[0];
+  await fetchPart(vad, path.join(sttModelsDir(root), vad.relPath));
+  await fetchPart(WHISPER_MODEL, getWhisperModelPath(root));
+  if (!whisperStatus(root).ready) throw new Error("Whisper installation incomplete.");
 }

@@ -5,10 +5,11 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export class SttWorkerClient {
-  constructor({ onTranscript = () => {}, onVad = () => {}, onError = () => {} } = {}) {
+  constructor({ onSpeechSegment = () => {}, onTranscript = () => {}, onVad = () => {}, onError = () => {} } = {}) {
     this.worker = null;
     this.nextId = 1;
     this.pending = new Map();
+    this.onSpeechSegment = onSpeechSegment;
     this.onTranscript = onTranscript;
     this.onVad = onVad;
     this.onError = onError;
@@ -28,7 +29,8 @@ export class SttWorkerClient {
         else reject(new Error(msg.error || "STT worker error"));
         return;
       }
-      if (msg?.type === "transcript") this.onTranscript(msg);
+      if (msg?.type === "speech_segment") this.onSpeechSegment(msg);
+      else if (msg?.type === "transcript") this.onTranscript(msg);
       else if (msg?.type === "vad") this.onVad(msg);
       else if (msg?.type === "error") this.onError(msg.message || "STT error");
     });
@@ -60,8 +62,8 @@ export class SttWorkerClient {
     });
   }
 
-  async init(modelDir) {
-    await this._call("init", { modelDir }, 90000);
+  async init(modelDir, engine = "moonshine") {
+    await this._call("init", { modelDir, engine }, 90000);
     this.ready = true;
   }
 
@@ -81,9 +83,9 @@ export class SttWorkerClient {
     this.ready = false;
     if (!this.worker) return;
     const w = this.worker;
-    this.worker = null;
-    try {
-      await w.terminate();
-    } catch {}
+    await new Promise(resolve => {
+      w.once("exit", resolve);
+      w.postMessage({ type: "dispose" });
+    });
   }
 }

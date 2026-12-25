@@ -153,8 +153,13 @@ process.on("exit", () => {
 
 app.on("before-quit", (event) => {
   if (quitting) return;
-  quitting = true;
   event.preventDefault();
+  // Let the renderer finish pending script writes before stopping its HTTP service.
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.close();
+    return;
+  }
+  quitting = true;
   clearTimeout(boundsSaveTimer);
   const flushBounds = lastKnownBounds ? writeJson(windowStatePath(), lastKnownBounds) : Promise.resolve();
   Promise.allSettled([flushBounds, Promise.resolve(service?.stop())]).finally(() => app.exit(0));
