@@ -16,9 +16,9 @@ jobs:
       matrix:
         include:
           - os: macos-latest
-            build_cmd: CSC_IDENTITY_AUTO_DISCOVERY=false npm run build:mac -- --arm64 --publish never
+            platform: mac
           - os: windows-latest
-            build_cmd: npm run build:win -- --publish never
+            platform: win
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -32,9 +32,36 @@ jobs:
       - name: Build embedded Whisper server
         if: runner.os == 'macOS'
         run: npm run build:whisper
-      - name: Build release artifacts
+      - name: Build, ad-hoc sign, and pack macOS release artifacts
+        if: matrix.platform == 'mac'
         shell: bash
-        run: ${{ matrix.build_cmd }}
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --mac dir --arm64 --publish never
+
+          APP="release/mac-arm64/ShalomCast.app"
+          find "$APP" -name '._*' -delete
+          xattr -cr "$APP"
+
+          codesign --force --sign - "$APP/Contents/Resources/whisper/whisper-server"
+          find "$APP/Contents/Resources/app/node_modules" \( -name '*.node' -o -name '*.dylib' \) -print0 \
+            | xargs -0 -I{} codesign --force --sign - "{}"
+          codesign --force --deep --sign - --entitlements build/entitlements.mac.plist "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+
+          DMG_STAGE=$(mktemp -d)
+          trap 'rm -rf "$DMG_STAGE"' EXIT
+          ditto --norsrc "$APP" "$DMG_STAGE/ShalomCast.app"
+          ln -s /Applications "$DMG_STAGE/Applications"
+          hdiutil create -volname "ShalomCast ${VERSION}" -srcfolder "$DMG_STAGE" -ov -format UDZO \
+            "release/ShalomCast-${VERSION}-mac-arm64.dmg"
+          hdiutil verify "release/ShalomCast-${VERSION}-mac-arm64.dmg"
+          ditto -c -k --norsrc --keepParent "$APP" "release/ShalomCast-${VERSION}-mac-arm64.zip"
+      - name: Build Windows release artifacts
+        if: matrix.platform == 'win'
+        shell: bash
+        run: npm run build:win -- --publish never
       - name: Upload release assets
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
