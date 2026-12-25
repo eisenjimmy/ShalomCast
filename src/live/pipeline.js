@@ -44,7 +44,7 @@ function detectLanIp() {
   return preferred ? preferred.address : "127.0.0.1";
 }
 
-export function createLivePipeline({ appRoot, dataRoot, getSettings, getSecret, synthesizeEnglish }) {
+export function createLivePipeline({ appRoot, dataRoot, getSettings, getSecret, synthesizeEnglish, announcementHooks = {} }) {
   const listenerPort = Number(process.env.SHALOMCAST_LISTENER_PORT || 49161);
   const hlsBroadcaster = new HlsBroadcaster();
   const translator = new OpenAiCompatTranslator();
@@ -157,6 +157,9 @@ export function createLivePipeline({ appRoot, dataRoot, getSettings, getSecret, 
     hlsBroadcaster,
     getAudioWav: (seq) => boothAudioCache.get(Number(seq))?.wavBuffer || null,
     getAudioMp3: (seq) => boothAudioCache.get(Number(seq))?.mp3Buffer || null,
+    getAnnouncementState: announcementHooks.getAnnouncementState,
+    getAnnouncementWav: announcementHooks.getAnnouncementWav,
+    getAnnouncementChime: announcementHooks.getAnnouncementChime,
     getSnapshot: () => ({
       mode,
       firstAudioSeq,
@@ -218,6 +221,7 @@ export function createLivePipeline({ appRoot, dataRoot, getSettings, getSecret, 
       publicUrl: effectivePublicUrl(),
       configuredPublicUrl: settings.livePublicUrl || "",
       subtitlesUrl: `${localUrl}/subtitles?bg=transparent&size=42`,
+      announcementsObsUrl: `${lanUrl}/announcements`,
       listeners: listenerServer.listenerCount,
       demoRunning,
       droppedCount,

@@ -580,12 +580,54 @@ export async function createAnnouncerService({ appRoot, dataRoot = appRoot, reso
   const supertonic = new SupertonicWorkerClient();
   const nativeTts = new NativeTtsClient();
   const httpTts = new HttpTtsClient();
+  const announcementAudioCache = new Map();
+  let nextAnnouncementClipId = Date.now();
+  let announcementState = {
+    state: "idle",
+    runId: 0,
+    clipId: null,
+    text: "",
+    chime: null,
+    offsetSec: 0,
+    speechStartSec: 0,
+    speechEndSec: 0,
+    durationSec: 0,
+    dsp: null,
+    updatedAt: Date.now(),
+  };
+
+  function cacheAnnouncementWav(wavBuffer) {
+    const clipId = ++nextAnnouncementClipId;
+    announcementAudioCache.set(clipId, wavBuffer);
+    while (announcementAudioCache.size > 30) {
+      const oldest = announcementAudioCache.keys().next().value;
+      announcementAudioCache.delete(oldest);
+    }
+    return clipId;
+  }
+
+  async function readAnnouncementChime(kind) {
+    const filePath = kind === "outro" ? settings.chimeCustomOutroPath : settings.chimeCustomIntroPath;
+    if (!filePath) return null;
+    try {
+      const buffer = await fsp.readFile(filePath);
+      const ext = path.extname(filePath).toLowerCase();
+      return { buffer, contentType: MIME_TYPES[ext] || "application/octet-stream" };
+    } catch {
+      return null;
+    }
+  }
 
   const livePipeline = createLivePipeline({
     appRoot,
     dataRoot,
     getSettings: () => settings,
     getSecret: (key) => secretStore.get(key),
+    announcementHooks: {
+      getAnnouncementState: () => announcementState,
+      getAnnouncementWav: (id) => announcementAudioCache.get(Number(id)) || null,
+      getAnnouncementChime: readAnnouncementChime,
+    },
     synthesizeEnglish: (text, opts) => handleSynthesize({
       text,
       engine: "supertonic",
@@ -832,6 +874,7 @@ export async function createAnnouncerService({ appRoot, dataRoot = appRoot, reso
         native: nativeTts.voices,
       },
       modelDownload: modelDownloadJob,
+      announcementsObsUrl: livePipeline.getStatusPayloadSync().announcementsObsUrl,
     };
   }
 
@@ -1041,11 +1084,75 @@ export async function createAnnouncerService({ appRoot, dataRoot = appRoot, reso
       return sendJson(res, 202, { ok: true, job });
     }
 
+    if (req.method === "POST" && pathname === "/api/announcements/cast") {
+      try {
+        const body = await readJsonBody(req);
+        const type = String(body.type || "stop");
+        const now = Date.now();
+        if (type === "play") {
+          announcementState = {
+            state: "playing",
+            runId: Number(body.runId || 0),
+            clipId: Number(body.clipId || 0) || null,
+            text: String(body.text || ""),
+            chime: null,
+            offsetSec: Math.max(0, Number(body.offsetSec || 0)),
+            speechStartSec: Math.max(0, Number(body.speechStartSec || 0)),
+            speechEndSec: Math.max(0, Number(body.speechEndSec || 0)),
+            durationSec: Math.max(0, Number(body.durationSec || 0)),
+            dsp: body.dsp && typeof body.dsp === "object" ? body.dsp : null,
+            updatedAt: now,
+          };
+        } else if (type === "chime") {
+          announcementState = {
+            state: "chime",
+            runId: Number(body.runId || 0),
+            clipId: null,
+            text: "",
+            chime: body.chime && typeof body.chime === "object" ? body.chime : null,
+            offsetSec: 0,
+            speechStartSec: 0,
+            speechEndSec: 0,
+            durationSec: 0,
+            dsp: null,
+            updatedAt: now,
+          };
+        } else if (type === "pause") {
+          announcementState = {
+            ...announcementState,
+            state: "paused",
+            runId: Number(body.runId || announcementState.runId || 0),
+            updatedAt: now,
+          };
+        } else {
+          announcementState = {
+            state: "idle",
+            runId: Number(body.runId || 0),
+            clipId: null,
+            text: "",
+            chime: null,
+            offsetSec: 0,
+            speechStartSec: 0,
+            speechEndSec: 0,
+            durationSec: 0,
+            dsp: null,
+            updatedAt: now,
+          };
+        }
+        livePipeline.listenerServer.broadcastAnnouncement(announcementState);
+        res.writeHead(204);
+        res.end();
+        return;
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err.message });
+      }
+    }
+
     if (req.method === "POST" && pathname === "/api/tts") {
       try {
         const body = await readJsonBody(req);
         const result = await handleSynthesize(body);
-        res.writeHead(200, {
+        const headers = {
           "Content-Type": "audio/wav",
           "Content-Length": result.wavBuffer.length,
           "Cache-Control": "no-store",
@@ -1056,7 +1163,11 @@ export async function createAnnouncerService({ appRoot, dataRoot = appRoot, reso
           "X-ShalomCast-Speech-Start": String(Number(result.speechStartSec || 0).toFixed(4)),
           "X-ShalomCast-Speech-End": String(Number(result.speechEndSec || result.durationSec || 0).toFixed(4)),
           "X-ShalomCast-Elapsed-Ms": String(result.elapsedMs || 0),
-        });
+        };
+        if (body.cacheForCast) {
+          headers["X-ShalomCast-Clip-Id"] = String(cacheAnnouncementWav(result.wavBuffer));
+        }
+        res.writeHead(200, headers);
         res.end(result.wavBuffer);
         return;
       } catch (err) {

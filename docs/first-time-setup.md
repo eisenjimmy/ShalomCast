@@ -1,6 +1,6 @@
-# 방송실 설치 및 처음 설정 가이드 (v1.2.0)
+# 방송실 설치 및 처음 설정 가이드 (v1.3.0)
 
-이 문서는 교회 방송실에서 **ShalomCast v1.2.0**을 macOS(`.dmg`)와 Windows(`.exe`)에 설치하고 광고 방송 및 실시간 통역을 준비하는 순서를 정리한 안내서입니다.
+이 문서는 교회 방송실에서 **ShalomCast v1.3.0**을 macOS(`.dmg`)와 Windows(`.exe`)에 설치하고 광고 방송 및 실시간 통역을 준비하는 순서를 정리한 안내서입니다.
 
 ---
 
@@ -11,9 +11,7 @@
 설치 파일은 **[GitHub Releases](https://github.com/eisenjimmy/ShalomCast/releases)** 페이지에서 내려받습니다.
 
 #### macOS (`.dmg`)
-1. Mac 종류에 맞는 설치 파일을 내려받습니다.
-   - **Apple Silicon (M1–M4)**: `ShalomCast-1.2.0-mac-arm64.dmg`
-   - **Intel Mac (x64)**: `ShalomCast-1.2.0-mac-x64.dmg`
+1. **Apple Silicon (M1–M4)**: `ShalomCast-1.3.0-mac-arm64.dmg` 파일을 내려받습니다.
 2. `.dmg`를 열고 `ShalomCast`를 `Applications`(응용 프로그램) 폴더로 드래그합니다. *(`.dmg` 안에서 바로 실행하지 마세요.)*
 3. 첫 실행 시 **`"ShalomCast" Not Opened`** (확인되지 않은 개발자) 창이 뜨면 **Move to Trash** 대신 **Done(완료)**을 누른 뒤, 아래 둘 중 하나로 1회만 허용합니다.
    - **설정에서 허용**: **시스템 설정(System Settings) → 개인정보 보호 및 보안(Privacy & Security)** 아래쪽에서 **확인 없이 열기(Open Anyway)** 클릭 → Mac 비밀번호 입력
@@ -24,7 +22,7 @@
 4. 실시간 통역에서 마이크/믹서 입력을 쓰려면 권한 요청 창에서 **허용**을 선택합니다.
 
 #### Windows (`.exe`)
-1. `ShalomCast-1.2.0-win-x64.exe` 파일을 내려받습니다.
+1. `ShalomCast-1.3.0-win-x64.exe` 파일을 내려받습니다.
 2. 설치 파일을 실행하고, Windows SmartScreen 경고가 뜨면 **추가 정보 → 실행**을 누릅니다.
 3. 설치가 완료되면 바탕화면 또는 시작 메뉴에서 `ShalomCast`를 실행합니다.
 
@@ -38,6 +36,7 @@
 4. 왼쪽 **+ 새 원고** 또는 **불러오기**로 주보 광고를 붙여넣습니다. 항목 사이에 **빈 줄**을 넣으면 문단 쉼(기본 `0.5s`)이 자동으로 적용됩니다.
 5. `QT=큐티`, `EM=이엠`, `VBS=브이비에스` 같은 약어 발음은 **설정 → 광고 방송 → 발음 사전**에 한 줄에 하나씩 입력합니다.
 6. 프롬프터에 직접 입력하고 **재생**합니다. 원하는 **단어를 더블클릭**하면 그 위치부터 바로 재생되며, 드래그한 뒤 **선택한 부분 재생**을 눌러 특정 구간만 재생할 수 있습니다. 낭독할 다음 문장은 재생 중에도 수정할 수 있고, 읽고 있거나 이미 읽은 문장을 바꾸면 재생이 정지합니다.
+7. **다른 PC의 OBS로 광고 오디오·자막 보내기**: 상단 **OBS 링크** 버튼을 눌러 주소(`http://<IP>:49161/announcements`)를 복사하고 OBS **브라우저 소스**에 추가한 뒤 **「OBS를 통해 오디오 제어」**를 체크합니다. 오디오만 받으려면 주소 뒤에 `?caption=0`을 붙이세요. Mac 스피커에서 소리를 끄려면 **스피커** 목록에서 **OBS 웹 송출만 (이 컴퓨터 음소거)**를 선택합니다.
 
 ### 3. 실시간 통역 설정 (한국어 → 영어)
 
@@ -73,11 +72,11 @@
 
 Download installers from **[GitHub Releases](https://github.com/eisenjimmy/ShalomCast/releases)**.
 
-- **macOS (`.dmg`)**: Download `ShalomCast-1.2.0-mac-arm64.dmg` (Apple Silicon M1–M4) or `ShalomCast-1.2.0-mac-x64.dmg` (Intel Mac), and drag `ShalomCast` to **Applications** (do not launch from inside the `.dmg`). If macOS shows **`"ShalomCast" Not Opened`**, click **Done** (not *Move to Trash*), then allow it once via **System Settings → Privacy & Security → Open Anyway**, or run:
+- **macOS (`.dmg`)**: Download `ShalomCast-1.3.0-mac-arm64.dmg` (Apple Silicon M1–M4), and drag `ShalomCast` to **Applications** (do not launch from inside the `.dmg`). If macOS shows **`"ShalomCast" Not Opened`**, click **Done** (not *Move to Trash*), then allow it once via **System Settings → Privacy & Security → Open Anyway**, or run:
   ```sh
   xattr -dr com.apple.quarantine /Applications/ShalomCast.app && open /Applications/ShalomCast.app
   ```
-- **Windows (`.exe`)**: Download `ShalomCast-1.2.0-win-x64.exe` and run it. If SmartScreen shows a warning, click **More info → Run anyway**.
+- **Windows (`.exe`)**: Download `ShalomCast-1.3.0-win-x64.exe` and run it. If SmartScreen shows a warning, click **More info → Run anyway**.
 
 ### 2. Announcements Setup
 
@@ -86,6 +85,7 @@ Download installers from **[GitHub Releases](https://github.com/eisenjimmy/Shalo
 3. Add announcements in **+ New** or **Import** `.txt`/`.md`. Leave blank lines between announcements for paragraph pauses (`0.5s` default).
 4. Add acronym overrides (`QT=큐티`, `EM=이엠`) under **Settings → Announcements → Pronunciation Dictionary**.
 5. Type directly in the prompter. **Double-click any word** to play immediately from that point, or drag to select a passage and click **Play selection**. You may edit upcoming sentences during playback. Changing the current or a previous sentence stops playback.
+6. **Send announcement audio & captions to OBS on another PC**: Click **OBS Link** in the toolbar to copy `http://<IP>:49161/announcements`, add it as a Browser Source in OBS, and enable **Control audio via OBS**. Append `?caption=0` for audio only, and select **OBS Web Output Only (Mute Local)** under **Speaker** to silence the host Mac.
 
 ### 3. Live Korean-to-English Translation Setup
 

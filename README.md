@@ -9,9 +9,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/eisenjimmy/ShalomCast/releases/tag/v1.2.0"><img src="https://img.shields.io/badge/Release-v1.2.0-18181b.svg" alt="Release v1.2.0"></a>
+  <a href="https://github.com/eisenjimmy/ShalomCast/releases/tag/v1.3.0"><img src="https://img.shields.io/badge/Release-v1.3.0-18181b.svg" alt="Release v1.3.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-18181b.svg" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/Platform-macOS%20(Silicon%20%2F%20Intel)%20%7C%20Windows%20x64-18181b.svg" alt="Platforms">
+  <img src="https://img.shields.io/badge/Platform-macOS%20(Apple%20Silicon)%20%7C%20Windows%20x64-18181b.svg" alt="Platforms">
   <img src="https://img.shields.io/badge/TTS-Supertonic%203%20ONNX-18181b.svg" alt="Supertonic 3 ONNX">
 </p>
 
@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <a href="#v120-주요-변경사항">v1.2.0 변경사항</a> ·
+  <a href="#v130-주요-변경사항">v1.3.0 변경사항</a> ·
   <a href="#화면-미리보기">화면</a> ·
   <a href="#다운로드-및-설치">설치</a> ·
   <a href="#시스템-요구-사양">사양</a> ·
@@ -30,13 +30,13 @@
 
 ---
 
-## v1.2.0 주요 변경사항
+## v1.3.0 주요 변경사항
 
-- **단일 통합 프롬프터**: 편집창과 프롬프터를 하나로 통합했습니다. 단어를 **더블클릭**하면 그 자리에서 바로 재생되고, 드래그해서 구간만 재생할 수도 있습니다. 재생 중 뒷문장 수정과 한글 입력 조합(IME) 보호를 지원합니다.
-- **한영 혼용 음성 인식 (Whisper Turbo)**: 기존 Moonshine(66 MB)에 더해 영어 이름·문장이 섞인 설교에 강한 Whisper Turbo(약 574 MB)를 선택할 수 있습니다.
-- **통역 정확도·안전성 강화**: 교회 용어집 우선 적용, 인식 교정, 성경 장·절 검수(영문 숫자 표기 포함), 일시정지·초기화 시 잔여 오디오 차단, 다운로드 SHA-256 무결성 검증을 추가했습니다.
-- **간결한 3탭 설정**: 환경 설정을 `광고 방송 | 실시간 통역 | 외부 접속`으로 정리하고 불필요한 안내 문구를 줄였습니다.
-- **macOS Intel(`x64`) 정식 빌드 추가**: Apple Silicon(`.dmg`), Intel Mac(`.dmg`), Windows 64-bit(`.exe`) 설치 파일을 모두 제공합니다.
+- **광고 방송 OBS 웹 송출**: 다른 PC의 OBS 브라우저 소스에서 **`http://<Mac/PC IP>:49161/announcements`** 주소로 광고 음성·차임벨·투명 자막을 그대로 받을 수 있습니다. 오디오만 필요하면 뒤에 `?caption=0`을 붙이세요.
+- **원클릭 `OBS 링크` & 로컬 음소거 모드**: 광고 화면 상단에 **OBS 링크** 복사 버튼을 추가하고, `스피커` 목록에 **`OBS 웹 송출만 (이 컴퓨터 음소거)`** 옵션을 넣었습니다.
+- **macOS 패키징 안정화**: APFS 클린 빌드 + ad-hoc 재서명으로 Apple Silicon `.dmg` 실행 오류를 해결하고 릴리스 안내를 정리했습니다.
+
+*(이전 v1.2.0: 단일 통합 프롬프터, 더블클릭 즉시 재생, 한글 IME 조합 보호, 한영 혼용 Whisper Turbo, 성경 장·절 검수, 3탭 설정)*
 
 ## 화면 미리보기
 
@@ -54,7 +54,7 @@
 - **오프라인 AI 음성 (Supertonic 3 ONNX, 44.1 kHz)**: 여성 5종·남성 5종(성경 인물명 프리셋) 10가지 목소리를 GPU 없이 CPU에서 즉시 실행합니다.
 - **한/영 자동 인식 & 발음 사전**: `※`, `①`–`⑩`, `☎` 기호 정리와 `QT=큐티`, `EM=이엠` 같은 약어 발음 매핑을 지원합니다.
 - **통합 프롬프터 & 방송 안전 잠금**: 단어별 하이라이트, 3문장 선버퍼링, 재생 중 속도(`0.65x`–`1.45x`)·쉼·품질 자동 잠금, 고급 톤(4개 프리셋, 3밴드 EQ, 음량 일정 유지)을 제공합니다.
-- **차임벨 & PA 출력 분리**: 내장/커스텀 차임벨(음성 EQ 우회)과 `스피커` 출력 장치 직접 지정을 지원합니다.
+- **차임벨 · PA 출력 · OBS 웹 송출**: 내장/커스텀 차임벨(음성 EQ 우회), `스피커` 출력 지정, **`OBS 웹 송출만 (이 컴퓨터 음소거)`**, 다른 PC의 OBS 브라우저 소스로 광고 음성+투명 자막 송출(`/announcements`, `?caption=0` 오디오만)을 지원합니다.
 
 ### 실시간 예배 통역 (한국어 → 영어)
 - **로컬 STT 선택**: Moonshine Korean(기본, ~66 MB) / Whisper Turbo(한영 혼용, ~574 MB) + Silero VAD
@@ -63,13 +63,14 @@
 
 ## 다운로드 및 설치
 
-**[GitHub Releases (v1.2.0)](https://github.com/eisenjimmy/ShalomCast/releases/tag/v1.2.0)**에서 운영체제에 맞는 설치 파일을 받으세요. 기본 음성 모델(`Supertonic 3 ONNX`)이 내장되어 광고 방송은 설치 직후 오프라인으로 바로 동작합니다.
+**[GitHub Releases (v1.3.0)](https://github.com/eisenjimmy/ShalomCast/releases/tag/v1.3.0)**에서 운영체제에 맞는 설치 파일을 받으세요. 기본 음성 모델(`Supertonic 3 ONNX`)이 내장되어 광고 방송은 설치 직후 오프라인으로 바로 동작합니다.
 
 | 플랫폼 | 파일명 |
 |---|---|
-| **Windows 64-bit** | `ShalomCast-1.2.0-win-x64.exe` |
-| **macOS (Apple Silicon, M1–M4)** | `ShalomCast-1.2.0-mac-arm64.dmg` |
-| **macOS (Intel, x64)** | `ShalomCast-1.2.0-mac-x64.dmg` |
+| **Windows 64-bit** | `ShalomCast-1.3.0-win-x64.exe` |
+| **macOS (Apple Silicon, M1–M4)** | `ShalomCast-1.3.0-mac-arm64.dmg` |
+
+*(Intel Mac은 `onnxruntime-node` 최신 버전의 사전 빌드 미지원으로 사전 빌드 `.dmg`가 제공되지 않습니다.)*
 
 - **macOS (첫 실행 안내)**:
   1. `.dmg`를 열고 `ShalomCast`를 **`Applications`(응용 프로그램)** 폴더로 드래그합니다. *(`.dmg` 안에서 바로 실행하지 마세요.)*

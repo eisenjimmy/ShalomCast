@@ -7,27 +7,47 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(__dirname, "public");
 
-export function createListenerServer({ appRoot, host = "127.0.0.1", port = 49161, hlsBroadcaster, getSnapshot, getAudioWav = () => null, getAudioMp3 = () => null }) {
+export function createListenerServer({
+  appRoot,
+  host = "127.0.0.1",
+  port = 49161,
+  hlsBroadcaster,
+  getSnapshot,
+  getAudioWav = () => null,
+  getAudioMp3 = () => null,
+  getAnnouncementState = () => ({ state: "idle" }),
+  getAnnouncementWav = () => null,
+  getAnnouncementChime = async () => null,
+}) {
   let server = null;
   let boundPort = null;
   const startedAt = Date.now();
   const sseClients = new Set();
+  const announcementSseClients = new Set();
   let keepaliveTimer = null;
 
-  function broadcastSse(eventName, payload) {
+  function broadcastTo(clients, eventName, payload) {
     const chunk = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
-    for (const res of Array.from(sseClients)) {
+    for (const res of Array.from(clients)) {
       if (res.destroyed || res.writableEnded || res.writableLength > 65536) {
         try { res.destroy(); } catch {}
-        sseClients.delete(res);
+        clients.delete(res);
         continue;
       }
       try {
         res.write(chunk);
       } catch {
-        sseClients.delete(res);
+        clients.delete(res);
       }
     }
+  }
+
+  function broadcastSse(eventName, payload) {
+    broadcastTo(sseClients, eventName, payload);
+  }
+
+  function broadcastAnnouncement(payload) {
+    broadcastTo(announcementSseClients, "announcement", payload);
   }
 
   function sendRangedBuffer(req, res, buffer, contentType, cacheControl) {
@@ -94,6 +114,51 @@ export function createListenerServer({ appRoot, host = "127.0.0.1", port = 49161
       return serveHtml(res, "subtitles.html");
     }
 
+    if (pathname === "/announcements" || pathname === "/announcements-obs") {
+      return serveHtml(res, "announcements.html");
+    }
+
+    if (pathname === "/announcements/events") {
+      req.socket?.setNoDelay?.(true);
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-store, no-transform",
+        "X-Accel-Buffering": "no",
+        "Content-Encoding": "identity",
+      });
+      res.flushHeaders?.();
+      res.write(`:${" ".repeat(2048)}\n\n`);
+      res.write(`event: init\ndata: ${JSON.stringify(getAnnouncementState())}\n\n`);
+      announcementSseClients.add(res);
+      const cleanup = () => announcementSseClients.delete(res);
+      req.on("close", cleanup);
+      res.on("close", cleanup);
+      res.on("error", cleanup);
+      return;
+    }
+
+    const annWavMatch = /^\/announcements\/audio\/(\d+)\.wav$/.exec(pathname);
+    if (annWavMatch) {
+      const wav = getAnnouncementWav(annWavMatch[1]);
+      if (!wav) {
+        res.writeHead(404);
+        res.end("Announcement audio not found");
+        return;
+      }
+      return sendRangedBuffer(req, res, wav, "audio/wav", "public, max-age=60, immutable");
+    }
+
+    const annChimeMatch = /^\/announcements\/chime\/(intro|outro)$/.exec(pathname);
+    if (annChimeMatch) {
+      const file = await getAnnouncementChime(annChimeMatch[1]);
+      if (!file?.buffer) {
+        res.writeHead(404);
+        res.end("Announcement chime not found");
+        return;
+      }
+      return sendRangedBuffer(req, res, file.buffer, file.contentType || "application/octet-stream", "no-store");
+    }
+
     if (pathname === "/health") {
       const snap = getSnapshot();
       const hls = hlsBroadcaster.getStats();
@@ -102,6 +167,7 @@ export function createListenerServer({ appRoot, host = "127.0.0.1", port = 49161
         mode: snap.mode,
         churchName: snap.churchName,
         listeners: sseClients.size,
+        announcementClients: announcementSseClients.size,
         mp3Clients: hls.mp3Clients,
         segments: hls.segments,
         uptimeSec: Math.round((Date.now() - startedAt) / 1000),
@@ -244,6 +310,7 @@ export function createListenerServer({ appRoot, host = "127.0.0.1", port = 49161
       return boundPort ? `http://${host}:${boundPort}` : null;
     },
     broadcastSse,
+    broadcastAnnouncement,
     async start() {
       if (server) return { host, port: boundPort, url: `http://${host}:${boundPort}` };
       // Fail-loud on EADDRINUSE: NEVER fall back to ephemeral port 0 (breaks permanent Cloudflare Tunnel).
@@ -260,11 +327,13 @@ export function createListenerServer({ appRoot, host = "127.0.0.1", port = 49161
       const addr = server.address();
       boundPort = addr.port;
       keepaliveTimer = setInterval(() => {
-        for (const res of Array.from(sseClients)) {
-          try {
-            res.write(": ping\n\n");
-          } catch {
-            sseClients.delete(res);
+        for (const clients of [sseClients, announcementSseClients]) {
+          for (const res of Array.from(clients)) {
+            try {
+              res.write(": ping\n\n");
+            } catch {
+              clients.delete(res);
+            }
           }
         }
       }, 12000);
@@ -276,10 +345,12 @@ export function createListenerServer({ appRoot, host = "127.0.0.1", port = 49161
         clearInterval(keepaliveTimer);
         keepaliveTimer = null;
       }
-      for (const res of sseClients) {
-        try { res.end(); } catch {}
+      for (const clients of [sseClients, announcementSseClients]) {
+        for (const res of clients) {
+          try { res.end(); } catch {}
+        }
+        clients.clear();
       }
-      sseClients.clear();
       if (server) {
         const srv = server;
         server = null;

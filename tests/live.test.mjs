@@ -240,3 +240,49 @@ test("a 416 response cannot promote corrupt partial data", async (t) => {
   const { access } = await import("node:fs/promises");
   await assert.rejects(access(file), { code: "ENOENT" });
 });
+
+test("announcement OBS routes serve HTML, SSE events, and cached WAV audio", async (t) => {
+  const { createListenerServer } = await import("../src/live/listener-server.js");
+  const { HlsBroadcaster } = await import("../src/live/hls-broadcaster.js");
+  const sampleWav = encodePcm16Wav(new Float32Array(2205));
+  let state = { state: "idle", clipId: null, text: "" };
+  const server = createListenerServer({
+    appRoot: process.cwd(),
+    host: "127.0.0.1",
+    port: 0,
+    hlsBroadcaster: new HlsBroadcaster(),
+    getSnapshot: () => ({ mode: "idle", firstAudioSeq: 0, churchName: "Test", utterances: [] }),
+    getAnnouncementState: () => state,
+    getAnnouncementWav: (id) => (String(id) === "42" ? sampleWav : null),
+  });
+  const info = await server.start();
+  t.after(() => server.stop());
+
+  const pageRes = await fetch(`${info.url}/announcements`);
+  assert.equal(pageRes.status, 200);
+  assert.match(pageRes.headers.get("content-type") || "", /text\/html/);
+
+  const wavRes = await fetch(`${info.url}/announcements/audio/42.wav`);
+  assert.equal(wavRes.status, 200);
+  assert.equal(wavRes.headers.get("content-type"), "audio/wav");
+  assert.deepEqual(Buffer.from(await wavRes.arrayBuffer()), sampleWav);
+
+  const ac = new AbortController();
+  t.after(() => ac.abort());
+  const sseRes = await fetch(`${info.url}/announcements/events`, { signal: ac.signal });
+  assert.equal(sseRes.status, 200);
+  const reader = sseRes.body.getReader();
+  const decoder = new TextDecoder();
+  let seen = "";
+  while (!seen.includes("event: init")) {
+    seen += decoder.decode((await reader.read()).value, { stream: true });
+  }
+  state = { state: "playing", clipId: 42, text: "주일 광고입니다." };
+  server.broadcastAnnouncement(state);
+  while (!seen.includes("event: announcement")) {
+    seen += decoder.decode((await reader.read()).value, { stream: true });
+  }
+  assert.match(seen, /주일 광고입니다\./);
+  assert.equal(server.listenerCount, 0);
+  ac.abort();
+});

@@ -9,9 +9,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/eisenjimmy/ShalomCast/releases/tag/v1.2.0"><img src="https://img.shields.io/badge/Release-v1.2.0-18181b.svg" alt="Release v1.2.0"></a>
+  <a href="https://github.com/eisenjimmy/ShalomCast/releases/tag/v1.3.0"><img src="https://img.shields.io/badge/Release-v1.3.0-18181b.svg" alt="Release v1.3.0"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-18181b.svg" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/Platform-macOS%20(Silicon%20%2F%20Intel)%20%7C%20Windows%20x64-18181b.svg" alt="Platforms">
+  <img src="https://img.shields.io/badge/Platform-macOS%20(Apple%20Silicon)%20%7C%20Windows%20x64-18181b.svg" alt="Platforms">
   <img src="https://img.shields.io/badge/TTS-Supertonic%203%20ONNX-18181b.svg" alt="Supertonic 3 ONNX">
 </p>
 
@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <a href="#whats-new-in-v120">What's New</a> ·
+  <a href="#whats-new-in-v130">What's New</a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="#download-and-install">Install</a> ·
   <a href="#system-requirements">Requirements</a> ·
@@ -30,13 +30,13 @@
 
 ---
 
-## What's New in v1.2.0
+## What's New in v1.3.0
 
-- **Unified editable prompter**: Editor and prompter combined into a single canvas. **Double-click any word** to play immediately, drag to play a selection, edit upcoming lines mid-playback, and type Korean smoothly with IME composition protection.
-- **Bilingual STT option (Whisper Turbo)**: Choose between Moonshine Korean (~66 MB) and Whisper Turbo (~574 MB) for sermons that mix Korean and English names or phrases.
-- **Translation & pipeline hardening**: Prioritized church glossary, custom STT corrections, scripture citation checks (including English number words), clean audio cancellation on pause/clear, and SHA-256 download verification.
-- **Cleaner 3-tab settings**: Reorganized into `Announcements | Live Translation | Sharing` with reduced UI clutter.
-- **Intel Mac (`x64`) release builds**: Now shipping installers for Apple Silicon (`.dmg`), Intel Mac (`.dmg`), and Windows 64-bit (`.exe`).
+- **OBS announcement web output**: Stream announcement voice, chimes, and transparent captions to an OBS Browser Source on another PC via **`http://<IP>:49161/announcements`** (append `?caption=0` for audio only).
+- **One-click `OBS Link` & local mute mode**: Copy the announcement Browser Source URL straight from the stage toolbar, and choose **`OBS Web Output Only (Mute Local)`** in the Speaker menu when broadcasting to a separate OBS machine.
+- **Clean APFS macOS packaging**: Fixed Apple Silicon `.dmg` code signing by building and ad-hoc signing on APFS with zero AppleDouble files.
+
+*(Previous v1.2.0: unified editable prompter, double-click instant playback, Korean IME protection, Whisper Turbo bilingual STT, scripture citation checks, 3-tab settings.)*
 
 ## Screenshots
 
@@ -54,7 +54,7 @@
 - **Bundled offline AI voices (Supertonic 3 ONNX, 44.1 kHz)**: 10 CPU-ready preset voices (5 female, 5 male) with no internet or subscription needed.
 - **KO/EN auto-detection & pronunciation dictionary**: Cleans bulletin symbols (`※`, `①`–`⑩`, `☎`) and maps acronyms like `QT=큐티` or `EM=이엠` without altering displayed text.
 - **Unified prompter & broadcast lock**: Word-level highlighting, 3-sentence prefetching, auto-locked speed (`0.65x`–`1.45x`)/pauses/quality during playback, and Tone & FX presets with 3-band EQ and leveler.
-- **Chimes & PA routing**: Built-in or custom WAV/MP3 chimes (bypassing voice EQ) and direct `Speaker` output selection.
+- **Chimes, PA routing & OBS web output**: Built-in or custom WAV/MP3 chimes (bypassing voice EQ), direct `Speaker` selection, **`OBS Web Output Only (Mute Local)`**, and remote OBS Browser Source streaming (`/announcements`, append `?caption=0` for audio only).
 
 ### Live Worship Interpretation (Korean → English)
 - **Local STT**: Moonshine Korean (default, ~66 MB) or Whisper Turbo (mixed KO/EN, ~574 MB) paired with Silero VAD.
@@ -63,13 +63,14 @@
 
 ## Download and Install
 
-Download installers from **[GitHub Releases (v1.2.0)](https://github.com/eisenjimmy/ShalomCast/releases/tag/v1.2.0)**. **Supertonic 3 ONNX** is bundled so announcements work offline immediately after install.
+Download installers from **[GitHub Releases (v1.3.0)](https://github.com/eisenjimmy/ShalomCast/releases/tag/v1.3.0)**. **Supertonic 3 ONNX** is bundled so announcements work offline immediately after install.
 
 | Platform | Installer |
 |---|---|
-| **Windows 64-bit** | `ShalomCast-1.2.0-win-x64.exe` |
-| **macOS (Apple Silicon, M1–M4)** | `ShalomCast-1.2.0-mac-arm64.dmg` |
-| **macOS (Intel, x64)** | `ShalomCast-1.2.0-mac-x64.dmg` |
+| **Windows 64-bit** | `ShalomCast-1.3.0-win-x64.exe` |
+| **macOS (Apple Silicon, M1–M4)** | `ShalomCast-1.3.0-mac-arm64.dmg` |
+
+*(Prebuilt Intel Mac `.dmg` binaries are currently unavailable because `onnxruntime-node@1.31.1` dropped `darwin/x64` prebuilts.)*
 
 - **macOS (first launch)**:
   1. Open the `.dmg` and drag `ShalomCast` into **Applications**. *(Do not launch directly from inside the `.dmg`.)*

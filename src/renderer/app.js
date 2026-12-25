@@ -76,6 +76,7 @@ const el = {
   fontDownButton: document.getElementById("fontDownButton"),
   fontUpButton: document.getElementById("fontUpButton"),
   exportScriptButton: document.getElementById("exportScriptButton"),
+  copyObsAnnouncementsButton: document.getElementById("copyObsAnnouncementsButton"),
 
   playSelection: document.getElementById("playSelection"),
   scriptTextarea: document.getElementById("scriptTextarea"),
@@ -294,7 +295,8 @@ function buildStudioRoomImpulse(ctx, decaySec = 0.42) {
 
 class AnnouncerPlayer {
   constructor() {
-    this.mode = "idle"; // idle | preparing | chime | playing | paused
+    this.mode = "idle";
+    this.postAnnouncementCast({ type: "stop", runId: this.runId }); // idle | preparing | chime | playing | paused
     this.audioCtx = null;
     this.voiceInputNode = null;
     this.lowFilter = null;
@@ -317,6 +319,7 @@ class AnnouncerPlayer {
     this.activeSource = null;
     this.previewSource = null;
     this.currentSinkId = "";
+    this.hardwareSinkId = "";
     this.activeItem = null;
     this.activeAudioStartedAtCtx = 0; // ctx.currentTime snapshot when rate segment started
     this.activeMediaOffsetSec = 0;    // offset within item's audioBuffer at that snapshot
@@ -383,6 +386,7 @@ class AnnouncerPlayer {
 
       this.applyVoiceDsp(state.settings);
       this.currentSinkId = "";
+      this.hardwareSinkId = "";
     }
     if (deviceId !== this.currentSinkId) await this.applyOutputDevice(deviceId);
     if (this.audioCtx.state !== "running") {
@@ -415,11 +419,42 @@ class AnnouncerPlayer {
     this.voiceGainNode.gain.setTargetAtTime(gain * makeup, now, 0.02);
   }
 
+  postAnnouncementCast(payload) {
+    fetch("/api/announcements/cast", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).catch(() => {});
+  }
+
   async applyOutputDevice(deviceId) {
-    if (!this.audioCtx?.setSinkId) throw new Error(tr("outputUnavailable"));
+    if (deviceId === "__web_only__") {
+      if (this.gainNode && this.audioCtx) {
+        this.gainNode.gain.setTargetAtTime(0, this.audioCtx.currentTime, 0.01);
+      }
+      this.currentSinkId = "__web_only__";
+      return;
+    }
+    if (this.gainNode && this.audioCtx) {
+      this.gainNode.gain.setTargetAtTime(1, this.audioCtx.currentTime, 0.01);
+    }
+    const targetSink = deviceId || "";
+    if (targetSink === this.hardwareSinkId) {
+      this.currentSinkId = targetSink;
+      return;
+    }
+    if (!this.audioCtx?.setSinkId) {
+      if (!targetSink) {
+        this.hardwareSinkId = "";
+        this.currentSinkId = "";
+        return;
+      }
+      throw new Error(tr("outputUnavailable"));
+    }
     try {
-      await this.audioCtx.setSinkId(deviceId);
-      this.currentSinkId = deviceId;
+      await this.audioCtx.setSinkId(targetSink);
+      this.hardwareSinkId = targetSink;
+      this.currentSinkId = targetSink;
     } catch {
       throw new Error(tr("outputUnavailable"));
     }
@@ -530,6 +565,7 @@ class AnnouncerPlayer {
           lang: state.settings?.language || "auto",
           speed,
           totalStep: state.settings?.totalStep || 8,
+          cacheForCast: true,
         }),
       });
       if (!res.ok) {
@@ -539,6 +575,7 @@ class AnnouncerPlayer {
 
       const speechStartSec = Number(res.headers.get("X-ShalomCast-Speech-Start") || 0);
       const speechEndSec = Number(res.headers.get("X-ShalomCast-Speech-End") || 0);
+      const clipId = Number(res.headers.get("X-ShalomCast-Clip-Id") || 0) || null;
       const rawWav = await res.arrayBuffer();
       if (runId !== this.runId) return null;
 
@@ -554,6 +591,7 @@ class AnnouncerPlayer {
         speechStartSec: safeStart,
         speechEndSec: safeEnd,
         synthSpeed: speed,
+        clipId,
       };
     } finally {
       this.abortControllers.delete(controller);
@@ -651,6 +689,11 @@ class AnnouncerPlayer {
         this.mode = "chime";
         setPrompterHint("hintIntroChime");
         this.updateTransportUi();
+        this.postAnnouncementCast({
+          type: "chime",
+          runId,
+          chime: { preset: state.settings.chimeIntro, kind: "intro", volume: state.settings.chimeVolume },
+        });
         await chimePlayer.play(ctx, this.gainNode, state.settings.chimeIntro, "intro", state.settings.chimeVolume);
         if (runId !== this.runId) return;
         this.mode = "playing";
@@ -686,6 +729,11 @@ class AnnouncerPlayer {
         this.updateTransportUi();
         const ctx = await this.ensureAudioContext();
         if (runId !== this.runId) return;
+        this.postAnnouncementCast({
+          type: "chime",
+          runId,
+          chime: { preset: state.settings.chimeOutro, kind: "outro", volume: state.settings.chimeVolume },
+        });
         await chimePlayer.play(ctx, this.gainNode, state.settings.chimeOutro, "outro", state.settings.chimeVolume);
         if (runId !== this.runId) return;
       }
@@ -778,6 +826,23 @@ class AnnouncerPlayer {
       }, gapMs);
     };
 
+    this.postAnnouncementCast({
+      type: "play",
+      runId,
+      clipId: data.clipId,
+      text: item.text,
+      offsetSec: safeOffset,
+      speechStartSec: data.speechStartSec,
+      speechEndSec: data.speechEndSec,
+      durationSec: data.durationSec,
+      dsp: {
+        eqBass: state.settings?.eqBass ?? 0,
+        eqMid: state.settings?.eqMid ?? 0,
+        eqTreble: state.settings?.eqTreble ?? 0,
+        compressorEnabled: Boolean(state.settings?.compressorEnabled),
+        voiceGain: state.settings?.voiceGain ?? 1.0,
+      },
+    });
     source.start(0, safeOffset);
   }
 
@@ -830,6 +895,7 @@ class AnnouncerPlayer {
       }
     }
     this.mode = "paused";
+    this.postAnnouncementCast({ type: "pause", runId: this.runId });
     setPrompterHint("hintPaused");
     this.updateTransportUi();
   }
@@ -915,6 +981,7 @@ class AnnouncerPlayer {
     this.pausedOffsetSec = 0;
     this.inGap = false;
     this.mode = "idle";
+    this.postAnnouncementCast({ type: "stop", runId: this.runId });
 
     if (!options.keepHighlights) {
       clearPlaybackHighlights();
@@ -1474,6 +1541,11 @@ async function populateOutputDevices() {
     defOpt.textContent = tr("systemDefaultSpeaker");
     el.outputDeviceSelect.appendChild(defOpt);
 
+    const webOnlyOpt = document.createElement("option");
+    webOnlyOpt.value = "__web_only__";
+    webOnlyOpt.textContent = tr("outputWebOnly");
+    el.outputDeviceSelect.appendChild(webOnlyOpt);
+
     for (const dev of outputs) {
       if (dev.deviceId === "default") continue;
       const opt = document.createElement("option");
@@ -1481,7 +1553,7 @@ async function populateOutputDevices() {
       opt.textContent = dev.label || `Output ${dev.deviceId.slice(0, 6)}`;
       el.outputDeviceSelect.appendChild(opt);
     }
-    if (saved && !outputs.some((d) => d.deviceId === saved)) {
+    if (saved && saved !== "__web_only__" && !outputs.some((d) => d.deviceId === saved)) {
       el.outputDeviceSelect.add(new Option(tr("outputUnavailable"), saved));
       if (player.currentSinkId === saved) {
         player.stop();
@@ -2026,6 +2098,18 @@ function bindEvents() {
     });
     if (!res.canceled) showToast(tr("toastExported"));
   });
+  if (el.copyObsAnnouncementsButton) {
+    el.copyObsAnnouncementsButton.addEventListener("click", async () => {
+      const obsUrl = state.status?.announcementsObsUrl || "http://127.0.0.1:49161/announcements";
+      try {
+        if (bridge?.copyText) await bridge.copyText(obsUrl);
+        else await navigator.clipboard.writeText(obsUrl);
+        showToast(tr("toastObsAnnouncementsCopied"));
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  }
 
   // Settings modal
   const closeSettingsModal = () => {

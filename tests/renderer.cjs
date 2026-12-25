@@ -24,7 +24,7 @@ function installMocks() {
   const scripts = ["A", "B"].map(id => ({ id, title: id, date: "2026-01-01", content: id }));
   const settings = { uiLocale: "en", chimeEnabled: false };
   const live = { mode: "idle", modeRevision: 0 };
-  const m = window.mock = { writes: [], audio: [], starts: 0, sinks: [], micCalls: 0, settings, live };
+  const m = window.mock = { writes: [], audio: [], casts: [], starts: 0, sinks: [], micCalls: 0, settings, live };
   window.shalomCast = { getConfig: async () => ({}), close: () => { m.close = true; } };
   window.EventSource = class extends EventTarget { constructor() { super(); m.events = this; } };
   navigator.mediaDevices.enumerateDevices = async () => [{ kind: "audiooutput", deviceId: "broken" }];
@@ -56,7 +56,11 @@ function installMocks() {
       const id = url.split("/").pop();
       return new Promise(resolve => m.writes.push({ id, body, finish: () => resolve(Response.json({ script: { id, ...body } })) }));
     }
-    if (url === "/api/tts") return new Promise(resolve => m.audio.push({ ...body, finish: () => resolve(new Response("mock")) }));
+    if (url === "/api/announcements/cast") {
+      m.casts.push(JSON.parse(options.body));
+      return new Response(null, { status: 204 });
+    }
+    if (url === "/api/tts") return new Promise(resolve => m.audio.push({ ...body, finish: () => resolve(new Response("mock", { headers: { "X-ShalomCast-Clip-Id": "77" } })) }));
     if (url === "/api/live/test-translate") {
       m.sample = body;
       return Response.json({ en: "Welcome", model: "test", elapsedMs: 12 });
@@ -215,10 +219,15 @@ async function exercise() {
   console.log("PASS settings navigation and non-persistent translation test");
 
   const output = el("outputDeviceSelect");
+  output.value = "__web_only__";
+  output.dispatchEvent(new Event("change"));
+  await until(() => !output.disabled && mock.settings.outputDeviceId === "__web_only__", "web-only output selection");
+  check(mock.sinks.length === 0 && mock.casts.some(c => c.type === "play" && c.clipId === 77) && mock.casts.some(c => c.type === "stop"), "OBS cast or web-only output failed");
   output.value = "broken";
   output.dispatchEvent(new Event("change"));
   await until(() => !output.disabled, "output selection");
-  check(mock.sinks.join(",") === "broken" && !mock.settings.outputDeviceId && !output.value, "silent output fallback");
+  check(mock.sinks.join(",") === "broken" && mock.settings.outputDeviceId === "__web_only__" && output.value === "__web_only__", "silent output fallback");
+  console.log("PASS OBS announcement cast and web-only output");
   click("modeTabLive");
   click("liveGoLiveButton");
   await until(() => mock.micCalls && !el("liveGoLiveButton").disabled, "mic failure");
